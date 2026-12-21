@@ -1,0 +1,26 @@
+# Go binaries
+/bin
+serixenv
+*.exe
+*.test
+*.out
+
+# Web / Next.js
+web/node_modules
+web/.next
+web/out
+web/build
+web/.vercel
+web/*.tsbuildinfo
+web/next-env.d.ts
+
+# Env / secrets
+.env*
+!.env.example
+web/.env*
+!web/.env.example
+
+# Misc
+.DS_Store
+.vercel
+coverage
