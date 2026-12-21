@@ -1,5 +1,7 @@
 # ByteSerix Env (`serixenv`)
 
+[![CI](https://github.com/byteserix/byteserix-env/actions/workflows/ci.yml/badge.svg)](https://github.com/byteserix/byteserix-env/actions/workflows/ci.yml)
+
 Local-first developer environment doctor, terminal dashboard, port inspector, dotenv auditor, and snapshot drift tool built with **100% Go standard library** (zero external Go dependencies).
 
 Companion Web Inspector (client-side only, zero uploads): **[https://byteserix-env.vercel.app](https://byteserix-env.vercel.app)**
