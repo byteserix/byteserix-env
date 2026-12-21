@@ -1,6 +1,6 @@
 # Go binaries
 /bin
-serixenv
+/serixenv
 *.exe
 *.test
 *.out
