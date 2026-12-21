@@ -16,6 +16,7 @@
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-soft: var(--accent-soft);
+  --color-ring: var(--ring);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-err: var(--err);
@@ -35,6 +36,7 @@
   --accent: #E04F16;
   --accent-hover: #C6410D;
   --accent-soft: rgba(224, 79, 22, 0.10);
+  --ring: rgba(224, 79, 22, 0.35);
   --ok: #15803D;
   --warn: #B45309;
   --err: #DC2626;
@@ -54,6 +56,7 @@ html.dark {
   --accent: #F25F29;
   --accent-hover: #FF7440;
   --accent-soft: rgba(242, 95, 41, 0.14);
+  --ring: rgba(242, 95, 41, 0.42);
   --ok: #22C55E;
   --warn: #F59E0B;
   --err: #EF4444;
@@ -71,6 +74,11 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 ::selection {
@@ -107,4 +115,15 @@ body {
     linear-gradient(to right, var(--border) 1px, transparent 1px),
     linear-gradient(to bottom, var(--border) 1px, transparent 1px);
   background-size: 32px 32px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

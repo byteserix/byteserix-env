@@ -1,12 +1,19 @@
-import type { Metadata } from "next";
-import Link from "next/link";
+import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import {
   THEME_INIT_SCRIPT,
   ThemeProvider,
 } from "@/components/providers/ThemeProvider";
 import { Topbar } from "@/components/layout/Topbar";
+import { SuiteFooter } from "@/components/layout/SuiteFooter";
 import "./globals.css";
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F5F4F0" },
+    { media: "(prefers-color-scheme: dark)", color: "#0E0F11" },
+  ],
+};
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ["latin"],
@@ -55,52 +62,11 @@ export default function RootLayout({
         <ThemeProvider>
           <Topbar />
           <main className="flex-1">{children}</main>
-          <footer className="border-t border-border bg-surface">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-ink-secondary sm:px-6">
-              <div className="flex flex-wrap items-center gap-2 font-mono">
-                <span className="font-semibold text-ink">BYTESERIX ENV</span>
-                <span className="text-ink-muted">·</span>
-                <span>schema: serixenv/v1</span>
-                <span className="text-ink-muted">·</span>
-                <span>Local-first, zero telemetry</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-4">
-                <Link href="/" className="hover:text-ink">
-                  Showcase
-                </Link>
-                <Link href="/inspector" className="hover:text-ink">
-                  Inspector
-                </Link>
-                <Link href="/docs" className="hover:text-ink">
-                  CLI Docs
-                </Link>
-                <a
-                  href="https://github.com/byteserix/byteserix-env"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-ink"
-                >
-                  GitHub
-                </a>
-                <a
-                  href="https://byteserix-hub.vercel.app"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-ink"
-                >
-                  Hub
-                </a>
-                <a
-                  href="https://byteserix-roadmap.vercel.app"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-ink"
-                >
-                  Roadmap
-                </a>
-              </div>
-            </div>
-          </footer>
+          <SuiteFooter
+            appId="env"
+            moduleLabel="serixenv/v1"
+            repoUrl="https://github.com/byteserix/byteserix-env"
+          />
         </ThemeProvider>
       </body>
     </html>

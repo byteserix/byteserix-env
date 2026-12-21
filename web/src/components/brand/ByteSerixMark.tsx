@@ -1,12 +1,18 @@
 import type { SVGProps } from "react";
 
-interface ByteSerixMarkProps extends SVGProps<SVGSVGElement> {
+export interface ByteSerixMarkProps extends SVGProps<SVGSVGElement> {
   size?: number;
+  title?: string;
 }
 
+/**
+ * Canonical geometric stepped byte-matrix monogram for ByteSerix.
+ * Uses currentColor for structural cells and var(--accent) for the active MSB bit.
+ */
 export function ByteSerixMark({
-  size = 22,
-  className = "",
+  size = 24,
+  title,
+  className,
   ...props
 }: ByteSerixMarkProps) {
   return (
@@ -16,30 +22,30 @@ export function ByteSerixMark({
       viewBox="0 0 24 24"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
+      role={title ? "img" : undefined}
+      aria-hidden={title ? undefined : true}
       className={className}
       {...props}
     >
+      {title ? <title>{title}</title> : null}
+      <rect x="2" y="2" width="5.5" height="5.5" rx="0.75" fill="currentColor" />
+      <rect x="9.25" y="2" width="5.5" height="5.5" rx="0.75" fill="currentColor" />
+      <rect x="16.5" y="2" width="5.5" height="5.5" rx="0.75" fill="var(--accent)" />
+
+      <rect x="2" y="9.25" width="5.5" height="5.5" rx="0.75" fill="currentColor" />
+      <rect x="9.25" y="9.25" width="5.5" height="5.5" rx="0.75" fill="var(--accent)" opacity="0.35" />
+      <rect x="16.5" y="9.25" width="5.5" height="5.5" rx="0.75" fill="currentColor" />
+
+      <rect x="2" y="16.5" width="5.5" height="5.5" rx="0.75" fill="currentColor" />
+      <rect x="9.25" y="16.5" width="5.5" height="5.5" rx="0.75" fill="currentColor" />
       <rect
-        x="2"
-        y="2"
-        width="20"
-        height="20"
-        rx="4"
-        stroke="currentColor"
-        strokeWidth="1.75"
-      />
-      <rect x="6.5" y="6.5" width="4.5" height="4.5" rx="0.75" fill="currentColor" />
-      <rect x="13" y="6.5" width="4.5" height="4.5" rx="0.75" fill="var(--accent)" />
-      <rect x="6.5" y="13" width="4.5" height="4.5" rx="0.75" fill="currentColor" />
-      <rect
-        x="13.5"
-        y="13.5"
-        width="3.5"
-        height="3.5"
+        x="17.25"
+        y="17.25"
+        width="4"
+        height="4"
         rx="0.5"
         stroke="currentColor"
-        strokeWidth="1.25"
+        strokeWidth="1.5"
       />
     </svg>
   );
