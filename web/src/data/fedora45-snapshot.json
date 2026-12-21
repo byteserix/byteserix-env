@@ -1,0 +1,356 @@
+{
+  "schema": "serixenv/v1",
+  "version": "1.0.0",
+  "generated_at": "2026-12-21T13:35:50Z",
+  "redacted": true,
+  "system": {
+    "os_name": "Fedora Linux 45 (WSL)",
+    "os_id": "fedora",
+    "os_version": "45",
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "arch": "amd64",
+    "hostname": "wsl-host",
+    "user": "user",
+    "cpu_count": 20,
+    "is_wsl": true,
+    "wsl_version": "2",
+    "wsl_distro": "FedoraLinux-45",
+    "systemd_enabled": true,
+    "mnt_c_mounted": true,
+    "shell": "/bin/zsh",
+    "memory": {
+      "total_mb": 7793,
+      "available_mb": 7008,
+      "used_mb": 785,
+      "used_percent": 10
+    },
+    "disk": {
+      "path": "/",
+      "total_gb": 1006.9,
+      "available_gb": 947.6,
+      "used_gb": 59.2,
+      "used_percent": 6
+    }
+  },
+  "summary": {
+    "health_score": 89,
+    "tools_total": 15,
+    "tools_installed": 15,
+    "tools_missing": 0,
+    "tools_shadowed": 4,
+    "checks_pass": 9,
+    "checks_warn": 1,
+    "checks_fail": 0,
+    "ports_listening": 10
+  },
+  "tools": [
+    {
+      "name": "git",
+      "category": "vcs",
+      "installed": true,
+      "version": "2.56.1",
+      "path": "/usr/bin/git",
+      "source": "system",
+      "shadowed": false,
+      "required": true
+    },
+    {
+      "name": "gh",
+      "category": "vcs",
+      "installed": true,
+      "version": "2.104.0",
+      "path": "/usr/bin/gh",
+      "source": "system",
+      "shadowed": false
+    },
+    {
+      "name": "node",
+      "category": "runtime",
+      "installed": true,
+      "version": "26.15.1",
+      "path": "/home/user/.local/share/mise/shims/node",
+      "source": "mise",
+      "shadowed": true,
+      "shadow_paths": [
+        "/usr/bin/node"
+      ],
+      "required": true
+    },
+    {
+      "name": "pnpm",
+      "category": "runtime",
+      "installed": true,
+      "version": "12.30.1",
+      "path": "/home/user/.local/share/mise/shims/pnpm",
+      "source": "mise",
+      "shadowed": false,
+      "required": true
+    },
+    {
+      "name": "go",
+      "category": "runtime",
+      "installed": true,
+      "version": "1.27.5",
+      "path": "/home/user/.local/share/mise/shims/go",
+      "source": "mise",
+      "shadowed": false,
+      "required": true
+    },
+    {
+      "name": "rustc",
+      "category": "runtime",
+      "installed": true,
+      "version": "1.100.1",
+      "path": "/home/user/.local/share/mise/shims/rustc",
+      "source": "mise",
+      "shadowed": true,
+      "shadow_paths": [
+        "/home/user/.cargo/bin/rustc"
+      ]
+    },
+    {
+      "name": "cargo",
+      "category": "runtime",
+      "installed": true,
+      "version": "1.100.1",
+      "path": "/home/user/.local/share/mise/shims/cargo",
+      "source": "mise",
+      "shadowed": true,
+      "shadow_paths": [
+        "/home/user/.cargo/bin/cargo"
+      ]
+    },
+    {
+      "name": "python3",
+      "category": "runtime",
+      "installed": true,
+      "version": "3.15.3",
+      "path": "/home/user/.local/share/mise/shims/python3",
+      "source": "mise",
+      "shadowed": true,
+      "shadow_paths": [
+        "/usr/bin/python3"
+      ],
+      "required": true
+    },
+    {
+      "name": "uv",
+      "category": "runtime",
+      "installed": true,
+      "version": "0.14.0",
+      "path": "/home/user/.local/share/mise/shims/uv",
+      "source": "mise",
+      "shadowed": false
+    },
+    {
+      "name": "mise",
+      "category": "manager",
+      "installed": true,
+      "version": "2026.12.14",
+      "path": "/home/user/.local/bin/mise",
+      "source": "local",
+      "shadowed": false,
+      "required": true
+    },
+    {
+      "name": "podman",
+      "category": "container",
+      "installed": true,
+      "version": "6.2.1",
+      "path": "/usr/bin/podman",
+      "source": "system",
+      "shadowed": false
+    },
+    {
+      "name": "vercel",
+      "category": "deploy",
+      "installed": true,
+      "version": "69.6.1",
+      "path": "/home/user/.local/share/mise/shims/vercel",
+      "source": "mise",
+      "shadowed": false
+    },
+    {
+      "name": "zsh",
+      "category": "shell",
+      "installed": true,
+      "version": "5.9.2",
+      "path": "/usr/bin/zsh",
+      "source": "system",
+      "shadowed": false
+    },
+    {
+      "name": "tmux",
+      "category": "shell",
+      "installed": true,
+      "version": "3.8",
+      "path": "/usr/bin/tmux",
+      "source": "system",
+      "shadowed": false
+    },
+    {
+      "name": "nvim",
+      "category": "editor",
+      "installed": true,
+      "version": "0.13.0",
+      "path": "/usr/bin/nvim",
+      "source": "system",
+      "shadowed": false
+    }
+  ],
+  "checks": [
+    {
+      "id": "os-wsl",
+      "category": "system",
+      "label": "OS / WSL2 Environment",
+      "status": "pass",
+      "detail": "Fedora Linux 45 (WSL) (FedoraLinux-45, WSL2)"
+    },
+    {
+      "id": "systemd",
+      "category": "system",
+      "label": "Systemd Init",
+      "status": "pass",
+      "detail": "systemd is enabled"
+    },
+    {
+      "id": "mnt-c",
+      "category": "system",
+      "label": "Windows Drive Mount (/mnt/c)",
+      "status": "pass",
+      "detail": "/mnt/c is mounted and accessible"
+    },
+    {
+      "id": "ram-headroom",
+      "category": "resources",
+      "label": "Memory Headroom",
+      "status": "pass",
+      "detail": "7008 MiB available / 7793 MiB total (10% used)"
+    },
+    {
+      "id": "disk-headroom",
+      "category": "resources",
+      "label": "Disk Headroom (/)",
+      "status": "pass",
+      "detail": "947.6 GiB free / 1006.9 GiB total (6% used)"
+    },
+    {
+      "id": "git-identity",
+      "category": "identity",
+      "label": "Git Identity",
+      "status": "pass",
+      "detail": "user \u003c[redacted]\u003e"
+    },
+    {
+      "id": "ssh-key",
+      "category": "security",
+      "label": "SSH Key Presence",
+      "status": "pass",
+      "detail": "Found /home/user/.ssh/id_ed25519"
+    },
+    {
+      "id": "mise-path",
+      "category": "toolchain",
+      "label": "mise Runtime Manager",
+      "status": "pass",
+      "detail": "mise 2026.12.14 (/home/user/.local/bin/mise)"
+    },
+    {
+      "id": "core-runtimes",
+      "category": "toolchain",
+      "label": "Core Runtimes",
+      "status": "pass",
+      "detail": "All required core runtimes are installed"
+    },
+    {
+      "id": "path-shadowing",
+      "category": "toolchain",
+      "label": "PATH Shadowing",
+      "status": "warn",
+      "detail": "4 shadowed tool(s): node, rustc, cargo, python3",
+      "hint": "Review PATH order so mise shims or intended binaries take precedence."
+    }
+  ],
+  "ports": [
+    {
+      "protocol": "tcp",
+      "local_ip": "10.255.255.254",
+      "port": 53,
+      "pid": 0,
+      "process": "",
+      "inode": "10250"
+    },
+    {
+      "protocol": "tcp",
+      "local_ip": "127.0.0.53",
+      "port": 53,
+      "pid": 0,
+      "process": "",
+      "inode": "131401"
+    },
+    {
+      "protocol": "tcp",
+      "local_ip": "127.0.0.54",
+      "port": 53,
+      "pid": 0,
+      "process": "",
+      "inode": "131404"
+    },
+    {
+      "protocol": "udp",
+      "local_ip": "10.255.255.254",
+      "port": 53,
+      "pid": 0,
+      "process": "",
+      "inode": "10249"
+    },
+    {
+      "protocol": "udp",
+      "local_ip": "127.0.0.53",
+      "port": 53,
+      "pid": 0,
+      "process": "",
+      "inode": "131399"
+    },
+    {
+      "protocol": "udp",
+      "local_ip": "127.0.0.54",
+      "port": 53,
+      "pid": 0,
+      "process": "",
+      "inode": "131403"
+    },
+    {
+      "protocol": "udp",
+      "local_ip": "127.0.0.1",
+      "port": 323,
+      "pid": 0,
+      "process": "",
+      "inode": "3280"
+    },
+    {
+      "protocol": "tcp",
+      "local_ip": "0.0.0.0",
+      "port": 5355,
+      "pid": 0,
+      "process": "",
+      "inode": "133328"
+    },
+    {
+      "protocol": "tcp6",
+      "local_ip": "::",
+      "port": 5355,
+      "pid": 0,
+      "process": "",
+      "inode": "131394"
+    },
+    {
+      "protocol": "udp",
+      "local_ip": "0.0.0.0",
+      "port": 5355,
+      "pid": 0,
+      "process": "",
+      "inode": "133327"
+    }
+  ]
+}
