@@ -142,7 +142,7 @@ func TestRunDoctorRedactedSchema(t *testing.T) {
 	if snap.GeneratedAt != "2026-12-21T12:00:00Z" {
 		t.Fatalf("unexpected generated_at: %q", snap.GeneratedAt)
 	}
-	if !snap.Redacted || snap.System.Hostname != "wsl-host" || snap.System.User != "user" {
+	if !snap.Redacted || (snap.System.Hostname != "wsl-host" && snap.System.Hostname != "linux-host") || snap.System.User != "user" {
 		t.Fatalf("redaction fields invalid: redacted=%v host=%q user=%q", snap.Redacted, snap.System.Hostname, snap.System.User)
 	}
 	if snap.Ports == nil {

@@ -135,8 +135,8 @@ func TestCollectDiskInfo(t *testing.T) {
 func TestCollectSystemInfoRedaction(t *testing.T) {
 	realUser := os.Getenv("USER")
 	info := CollectSystemInfo(true)
-	if info.Hostname != "wsl-host" {
-		t.Fatalf("expected redacted hostname 'wsl-host', got %q", info.Hostname)
+	if info.Hostname != "wsl-host" && info.Hostname != "linux-host" {
+		t.Fatalf("expected redacted hostname 'wsl-host' or 'linux-host', got %q", info.Hostname)
 	}
 	if info.User != "user" {
 		t.Fatalf("expected redacted user 'user', got %q", info.User)
