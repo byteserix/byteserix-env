@@ -1,8 +1,12 @@
 import type {
   CheckStatus,
   DiskInfo,
+  DockerEnvInfo,
   DoctorCheck,
+  HealthBreakdown,
   MemoryInfo,
+  PathAuditResult,
+  PortConflict,
   PortEntry,
   SerixSnapshot,
   SnapshotSummary,
@@ -18,6 +22,10 @@ export type ParseSnapshotResult =
 const TOOL_SOURCES = new Set<ToolSource>([
   "mise",
   "cargo",
+  "homebrew",
+  "scoop",
+  "winget",
+  "choco",
   "system",
   "local",
   "missing",
@@ -166,27 +174,35 @@ function parseSystem(
   const disk = parseDisk(raw.disk);
   if (!disk.ok) return disk;
 
-  return {
-    ok: true,
-    value: {
-      os_name: os_name.value,
-      os_id: os_id.value,
-      os_version: os_version.value,
-      kernel: kernel.value,
-      arch: arch.value,
-      hostname: hostname.value,
-      user: user.value,
-      cpu_count: cpu_count.value,
-      is_wsl: is_wsl.value,
-      wsl_version: wsl_version.value,
-      wsl_distro: wsl_distro.value,
-      systemd_enabled: systemd_enabled.value,
-      mnt_c_mounted: mnt_c_mounted.value,
-      shell: shell.value,
-      memory: memory.value,
-      disk: disk.value,
-    },
+  const value: SystemInfo = {
+    os_name: os_name.value,
+    os_id: os_id.value,
+    os_version: os_version.value,
+    kernel: kernel.value,
+    arch: arch.value,
+    hostname: hostname.value,
+    user: user.value,
+    cpu_count: cpu_count.value,
+    is_wsl: is_wsl.value,
+    wsl_version: wsl_version.value,
+    wsl_distro: wsl_distro.value,
+    systemd_enabled: systemd_enabled.value,
+    mnt_c_mounted: mnt_c_mounted.value,
+    shell: shell.value,
+    memory: memory.value,
+    disk: disk.value,
   };
+  if (typeof raw.platform === "string") value.platform = raw.platform;
+  if (typeof raw.distro_family === "string")
+    value.distro_family = raw.distro_family;
+  if (typeof raw.package_manager === "string")
+    value.package_manager = raw.package_manager;
+  if (typeof raw.init_system === "string") value.init_system = raw.init_system;
+  if (typeof raw.is_container === "boolean")
+    value.is_container = raw.is_container;
+  if (typeof raw.ci_provider === "string") value.ci_provider = raw.ci_provider;
+
+  return { ok: true, value };
 }
 
 function parseSummary(
@@ -259,7 +275,7 @@ function parseTools(
     if (!TOOL_SOURCES.has(sourceRaw.value as ToolSource)) {
       return {
         ok: false,
-        error: `Field "${path}.source" must be one of: mise, cargo, system, local, missing.`,
+        error: `Field "${path}.source" must be one of: mise, cargo, homebrew, scoop, winget, choco, system, local, missing.`,
       };
     }
     const shadowed = readBoolean(entry, "shadowed", path);
@@ -453,18 +469,34 @@ export function parseSnapshotJson(raw: string): ParseSnapshotResult {
   const ports = parsePorts(parsed.ports);
   if (!ports.ok) return ports;
 
+  const snapshot: SerixSnapshot = {
+    schema: "serixenv/v1",
+    version: version.value,
+    generated_at: generated_at.value,
+    redacted: redacted.value,
+    system: system.value,
+    summary: summary.value,
+    tools: tools.value,
+    checks: checks.value,
+    ports: ports.value,
+  };
+
+  if (isRecord(parsed.path_audit)) {
+    snapshot.path_audit = parsed.path_audit as unknown as PathAuditResult;
+  }
+  if (isRecord(parsed.docker)) {
+    snapshot.docker = parsed.docker as unknown as DockerEnvInfo;
+  }
+  if (Array.isArray(parsed.port_conflicts)) {
+    snapshot.port_conflicts = parsed.port_conflicts as unknown as PortConflict[];
+  }
+  if (isRecord(parsed.health_breakdown)) {
+    snapshot.health_breakdown =
+      parsed.health_breakdown as unknown as HealthBreakdown;
+  }
+
   return {
     ok: true,
-    snapshot: {
-      schema: "serixenv/v1",
-      version: version.value,
-      generated_at: generated_at.value,
-      redacted: redacted.value,
-      system: system.value,
-      summary: summary.value,
-      tools: tools.value,
-      checks: checks.value,
-      ports: ports.value,
-    },
+    snapshot,
   };
 }

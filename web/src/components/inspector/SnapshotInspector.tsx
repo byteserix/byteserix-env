@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -11,20 +12,26 @@ import {
 import {
   ArrowLeftRight,
   ArrowRight,
+  BookmarkPlus,
   ChevronDown,
   ChevronUp,
   FileCode2,
   FileUp,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 import {
   computeSnapshotDiff,
+  diffDotEnvRedacted,
+  renderDiffMarkdown,
   renderSnapshotMarkdown,
 } from "@/lib/snapshot/diff";
 import { parseSnapshotJson } from "@/lib/snapshot/parser";
 import {
   SAMPLE_DRIFT_SNAPSHOT,
   SAMPLE_FEDORA_SNAPSHOT,
+  SAMPLE_MACOS_SNAPSHOT,
+  SAMPLE_WINDOWS_SNAPSHOT,
 } from "@/lib/snapshot/presets";
 import type { SerixSnapshot, ToolDriftItem } from "@/lib/snapshot/types";
 import { SnapshotView } from "@/components/inspector/SnapshotView";
@@ -41,8 +48,31 @@ import {
   type BadgeTone,
 } from "@/components/ui/Primitives";
 
-type InspectorMode = "single" | "diff";
+type InspectorMode = "single" | "diff" | "history" | "env";
 type DriftFilter = "all" | ToolDriftItem["kind"];
+
+const HISTORY_STORAGE_KEY = "serixenv:history:v2";
+
+interface HistoryEntry {
+  id: string;
+  label: string;
+  saved_at: string;
+  snapshot: SerixSnapshot;
+}
+
+const DEFAULT_ENV_BEFORE = `# .env.example
+PORT=3000
+DATABASE_URL=postgres://user:pass@localhost:5432/app
+REDIS_URL=redis://localhost:6379
+JWT_SECRET=changeme
+LOG_LEVEL=info`;
+
+const DEFAULT_ENV_AFTER = `# .env.local (values are always redacted in diff output)
+PORT=3001
+DATABASE_URL=postgres://dev:super-local-dev-pass@localhost:5432/app
+JWT_SECRET=changeme
+API_TOKEN=
+NEW_FEATURE_FLAG=true`;
 
 interface SnapshotSlotState {
   snapshot: SerixSnapshot;
@@ -220,7 +250,7 @@ function SnapshotSourceCard({
               size="sm"
               onClick={() => onLoadPreset(SAMPLE_FEDORA_SNAPSHOT, "Preset: Fedora 45 WSL")}
             >
-              Fedora 45 WSL
+              Fedora 45
             </ActionButton>
             <ActionButton
               variant="secondary"
@@ -229,7 +259,25 @@ function SnapshotSourceCard({
                 onLoadPreset(SAMPLE_DRIFT_SNAPSHOT, "Preset: Fresh Machine (Drift)")
               }
             >
-              Fresh Machine (Drift)
+              Drift
+            </ActionButton>
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                onLoadPreset(SAMPLE_WINDOWS_SNAPSHOT, "Preset: Windows 11")
+              }
+            >
+              Win 11
+            </ActionButton>
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                onLoadPreset(SAMPLE_MACOS_SNAPSHOT, "Preset: macOS 15")
+              }
+            >
+              macOS 15
             </ActionButton>
           </div>
         }
@@ -241,7 +289,7 @@ function SnapshotSourceCard({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed px-3.5 py-3 transition-colors ${
+          className={`flex flex-col gap-3 rounded-md border border-dashed px-3.5 py-3 transition-colors sm:flex-row sm:items-center sm:justify-between ${
             dragging
               ? "border-accent bg-accent-soft"
               : "border-border-strong bg-bg"
@@ -252,7 +300,7 @@ function SnapshotSourceCard({
               Drop a <code className="font-mono text-[11px]">.json</code> snapshot
               here or browse local disk
             </p>
-            <p className="truncate font-mono text-[11px] text-ink-muted tabular-nums">
+            <p className="break-words font-mono text-[11px] text-ink-muted tabular-nums">
               Active: {slot.snapshot.system.os_name} · health{" "}
               {slot.snapshot.summary.health_score}/100 ·{" "}
               {slot.snapshot.summary.tools_installed}/
@@ -361,6 +409,59 @@ export function SnapshotInspector() {
   const [afterSlot, setAfterSlot] = useState<SnapshotSlotState>(() =>
     createInitialSlot(SAMPLE_DRIFT_SNAPSHOT, "Preset: Fresh Machine (Drift)")
   );
+
+  // Local snapshot history (persisted in localStorage)
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyLabel, setHistoryLabel] = useState("");
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as HistoryEntry[];
+        if (Array.isArray(parsed)) setHistory(parsed);
+      }
+    } catch {
+      // Ignore corrupt storage gracefully
+    } finally {
+      setHistoryLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!historyLoaded) return;
+    try {
+      window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
+    } catch {
+      // Ignore quota errors gracefully
+    }
+  }, [history, historyLoaded]);
+
+  const [envBeforeRaw, setEnvBeforeRaw] = useState(DEFAULT_ENV_BEFORE);
+  const [envAfterRaw, setEnvAfterRaw] = useState(DEFAULT_ENV_AFTER);
+
+  const saveToHistory = useCallback(() => {
+    const snap = singleSlot.snapshot;
+    const label =
+      historyLabel.trim() || `${snap.system.os_name} (${snap.summary.health_score}/100)`;
+    const entry: HistoryEntry = {
+      id: `${Date.now()}`,
+      label,
+      saved_at: new Date().toISOString(),
+      snapshot: snap,
+    };
+    setHistory((prev) => [entry, ...prev].slice(0, 25));
+    setHistoryLabel("");
+  }, [historyLabel, singleSlot.snapshot]);
+
+  const deleteHistoryEntry = useCallback((id: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const clearHistory = useCallback(() => {
+    setHistory([]);
+  }, []);
 
   const applyRawToSlot = useCallback(
     (
@@ -478,6 +579,44 @@ export function SnapshotInspector() {
     [beforeSlot.snapshot, afterSlot.snapshot]
   );
 
+  const diffMarkdown = useMemo(
+    () =>
+      renderDiffMarkdown(
+        diff,
+        beforeSlot.sourceLabel,
+        afterSlot.sourceLabel
+      ),
+    [diff, beforeSlot.sourceLabel, afterSlot.sourceLabel]
+  );
+
+  const envDiff = useMemo(
+    () => diffDotEnvRedacted(envBeforeRaw, envAfterRaw),
+    [envBeforeRaw, envAfterRaw]
+  );
+
+  const envDiffMarkdown = useMemo(() => {
+    const lines = [
+      "## Environment Variable Diff (Values Redacted)",
+      "",
+      `> **+${envDiff.added} added** · **-${envDiff.removed} removed** · **~${envDiff.changed} changed** · ${envDiff.unchanged} unchanged`,
+      "",
+      "| Key | Change | Before | After |",
+      "| --- | --- | --- | --- |",
+      ...envDiff.items.map(
+        (it) =>
+          `| \`${it.key}\` | \`${it.kind}\` | ${it.before ? `\`${it.before}\`` : "—"} | ${it.after ? `\`${it.after}\`` : "—"} |`
+      ),
+      "",
+    ];
+    if (envDiff.weak_defaults.length > 0) {
+      lines.push(`- **Weak defaults:** ${envDiff.weak_defaults.join(", ")}`);
+    }
+    if (envDiff.empty_keys.length > 0) {
+      lines.push(`- **Empty keys:** ${envDiff.empty_keys.join(", ")}`);
+    }
+    return lines.join("\n");
+  }, [envDiff]);
+
   const driftCounts = useMemo(() => {
     let added = 0;
     let removed = 0;
@@ -512,13 +651,23 @@ export function SnapshotInspector() {
           value={mode}
           onChange={setMode}
           options={[
-            { value: "single", label: "Single Snapshot" },
-            { value: "diff", label: "Compare Two Machines" },
+            { value: "single", label: "Single" },
+            { value: "diff", label: "Compare" },
+            { value: "history", label: "History", count: history.length },
+            { value: "env", label: ".env Diff" },
           ]}
         />
 
         {mode === "single" ? (
           <div className="flex flex-wrap items-center gap-2">
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              onClick={saveToHistory}
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Save to History</span>
+            </ActionButton>
             <CopyButton
               text={singleMarkdown}
               label="Copy Markdown"
@@ -546,19 +695,272 @@ export function SnapshotInspector() {
               size="sm"
             />
           </div>
+        ) : mode === "diff" ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <CopyButton
+              text={diffMarkdown}
+              label="Copy Diff .md"
+              copiedLabel="Copied MD"
+              size="sm"
+            />
+            <DownloadButton
+              content={diffMarkdown}
+              filename="serixenv-diff.md"
+              mimeType="text/markdown;charset=utf-8"
+              label="Download Diff .md"
+              size="sm"
+            />
+            <ActionButton
+              variant="secondary"
+              size="sm"
+              onClick={handleSwapSides}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Swap A ↔ B</span>
+            </ActionButton>
+          </div>
+        ) : mode === "env" ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <CopyButton
+              text={envDiffMarkdown}
+              label="Copy .env Diff .md"
+              copiedLabel="Copied MD"
+              size="sm"
+            />
+            <DownloadButton
+              content={envDiffMarkdown}
+              filename="serixenv-env-diff.md"
+              mimeType="text/markdown;charset=utf-8"
+              label="Download .md"
+              size="sm"
+            />
+          </div>
         ) : (
-          <ActionButton
-            variant="secondary"
-            size="sm"
-            onClick={handleSwapSides}
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Swap A ↔ B</span>
-          </ActionButton>
+          <div className="flex flex-wrap items-center gap-2">
+            {history.length > 0 ? (
+              <ActionButton variant="ghost" size="sm" onClick={clearHistory}>
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Clear History</span>
+              </ActionButton>
+            ) : null}
+          </div>
         )}
       </div>
 
-      {mode === "single" ? (
+      {mode === "history" ? (
+        <div className="space-y-4">
+          <Pane>
+            <PaneHeader
+              title="Snapshot Comparison History"
+              subtitle="Stored locally in your browser (localStorage: serixenv:history:v2) — zero uploads"
+              meta={<MonoBadge tone="default">{history.length} saved</MonoBadge>}
+            />
+            <div className="space-y-4 p-4">
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-bg p-3">
+                <input
+                  type="text"
+                  value={historyLabel}
+                  onChange={(e) => setHistoryLabel(e.target.value)}
+                  placeholder="Optional label (e.g. pre-upgrade-wsl)..."
+                  className="h-8 min-w-[200px] flex-1 rounded-md border border-border bg-surface px-2.5 font-mono text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                />
+                <ActionButton variant="secondary" size="sm" onClick={saveToHistory}>
+                  <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Save Active Snapshot</span>
+                </ActionButton>
+              </div>
+
+              {history.length === 0 ? (
+                <p className="py-8 text-center font-mono text-xs text-ink-muted">
+                  No snapshots saved yet. Load any preset or JSON file in Single mode and click Save.
+                </p>
+              ) : (
+                <div className="divide-y divide-border rounded-md border border-border">
+                  {history.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-wrap items-center justify-between gap-3 p-3 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-ink">{entry.label}</span>
+                          <MonoBadge tone="ok" className="tabular-nums">
+                            {entry.snapshot.summary.health_score}/100
+                          </MonoBadge>
+                          {entry.snapshot.system.platform ? (
+                            <MonoBadge tone="info">
+                              {entry.snapshot.system.platform.toUpperCase()}
+                            </MonoBadge>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 font-mono text-[11px] text-ink-muted">
+                          {entry.snapshot.system.os_name} ·{" "}
+                          {entry.snapshot.summary.tools_installed}/
+                          {entry.snapshot.summary.tools_total} tools ·{" "}
+                          {entry.saved_at.slice(0, 19).replace("T", " ")} UTC
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <ActionButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            loadPresetToSlot(setSingleSlot, entry.snapshot, `History: ${entry.label}`);
+                            setMode("single");
+                          }}
+                        >
+                          Inspect
+                        </ActionButton>
+                        <ActionButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            loadPresetToSlot(setBeforeSlot, entry.snapshot, `History: ${entry.label}`);
+                            setMode("diff");
+                          }}
+                        >
+                          Set A
+                        </ActionButton>
+                        <ActionButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            loadPresetToSlot(setAfterSlot, entry.snapshot, `History: ${entry.label}`);
+                            setMode("diff");
+                          }}
+                        >
+                          Set B
+                        </ActionButton>
+                        <ActionButton
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => deleteHistoryEntry(entry.id)}
+                          aria-label={`Delete ${entry.label}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </ActionButton>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Pane>
+        </div>
+      ) : mode === "env" ? (
+        <div className="space-y-4">
+          <NoticeBanner tone="ok" title="Values are always redacted">
+            All comparison happens strictly in your browser. Non-empty values are masked as length tokens such as <code className="font-mono">&lt;redacted:12ch&gt;</code>.
+          </NoticeBanner>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Pane>
+              <PaneHeader title="Before (.env.example)" subtitle="Reference dotenv contents" />
+              <div className="p-3">
+                <textarea
+                  value={envBeforeRaw}
+                  onChange={(e) => setEnvBeforeRaw(e.target.value)}
+                  rows={8}
+                  spellCheck={false}
+                  aria-label="Before dotenv contents"
+                  className="w-full resize-y rounded border border-border bg-bg p-2.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </div>
+            </Pane>
+            <Pane>
+              <PaneHeader title="After (.env.local)" subtitle="Target dotenv contents" />
+              <div className="p-3">
+                <textarea
+                  value={envAfterRaw}
+                  onChange={(e) => setEnvAfterRaw(e.target.value)}
+                  rows={8}
+                  spellCheck={false}
+                  aria-label="After dotenv contents"
+                  className="w-full resize-y rounded border border-border bg-bg p-2.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </div>
+            </Pane>
+          </div>
+          <Pane>
+            <PaneHeader
+              title="Redacted Diff Summary"
+              subtitle="Detects added, removed, changed, empty keys, weak defaults, and secret key names"
+              meta={
+                <div className="flex flex-wrap gap-1.5">
+                  <MonoBadge tone="ok">+{envDiff.added}</MonoBadge>
+                  <MonoBadge tone="err">-{envDiff.removed}</MonoBadge>
+                  <MonoBadge tone="accent">~{envDiff.changed}</MonoBadge>
+                  <MonoBadge tone="default">{envDiff.unchanged} same</MonoBadge>
+                </div>
+              }
+            />
+            <div className="space-y-3 p-4">
+              {envDiff.weak_defaults.length > 0 ? (
+                <NoticeBanner tone="warn" title="Weak default values detected">
+                  <span className="font-mono text-[11px]">{envDiff.weak_defaults.join(", ")}</span>
+                </NoticeBanner>
+              ) : null}
+              {envDiff.empty_keys.length > 0 ? (
+                <NoticeBanner tone="warn" title="Empty keys in target">
+                  <span className="font-mono text-[11px]">{envDiff.empty_keys.join(", ")}</span>
+                </NoticeBanner>
+              ) : null}
+              <div className="overflow-x-auto rounded border border-border">
+                <table className="w-full min-w-[460px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border bg-bg font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                      <th className="px-3 py-2 font-medium">Key</th>
+                      <th className="px-3 py-2 font-medium">Change</th>
+                      <th className="px-3 py-2 font-medium">Before</th>
+                      <th className="px-3 py-2 font-medium">After</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {envDiff.items.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-6 text-center font-mono text-xs text-ink-muted">
+                          No differences detected.
+                        </td>
+                      </tr>
+                    ) : (
+                      envDiff.items.map((item) => (
+                        <tr key={item.key}>
+                          <td className="px-3 py-2 font-mono font-semibold text-ink">
+                            <span className="inline-flex items-center gap-1.5">
+                              {item.key}
+                              {envDiff.secret_keys.includes(item.key) ? (
+                                <MonoBadge tone="warn">SECRET</MonoBadge>
+                              ) : null}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <MonoBadge
+                              tone={
+                                item.kind === "added"
+                                  ? "ok"
+                                  : item.kind === "removed"
+                                    ? "err"
+                                    : "accent"
+                              }
+                            >
+                              {item.kind}
+                            </MonoBadge>
+                          </td>
+                          <td className="px-3 py-2 font-mono text-[11px] text-ink-muted">
+                            {item.before || "—"}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-[11px] text-ink">
+                            {item.after || "—"}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </Pane>
+        </div>
+      ) : mode === "single" ? (
         <div className="space-y-5">
           <SnapshotSourceCard
             title="Snapshot Source"

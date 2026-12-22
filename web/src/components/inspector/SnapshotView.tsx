@@ -29,6 +29,11 @@ function sourceBadgeTone(source: ToolSource): BadgeTone {
       return "accent";
     case "cargo":
       return "warn";
+    case "homebrew":
+    case "scoop":
+    case "winget":
+    case "choco":
+      return "info";
     case "local":
       return "info";
     case "system":
@@ -213,6 +218,70 @@ export function SnapshotView({ snapshot, className = "" }: SnapshotViewProps) {
             />
           </div>
         </div>
+        {snapshot.health_breakdown ? (
+          <div className="border-t border-border bg-bg/60 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                  5-Pillar Health Breakdown
+                </span>
+                <MonoBadge tone={health.badge}>
+                  GRADE {snapshot.health_breakdown.grade}
+                </MonoBadge>
+              </div>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                Weighted score: {snapshot.health_breakdown.total}/100
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-5">
+              {[
+                { label: "System", score: snapshot.health_breakdown.system_score, max: 25 },
+                { label: "Toolchain", score: snapshot.health_breakdown.toolchain_score, max: 30 },
+                { label: "PATH Hygiene", score: snapshot.health_breakdown.path_score, max: 15 },
+                { label: "Containers", score: snapshot.health_breakdown.container_score, max: 15 },
+                { label: "Security", score: snapshot.health_breakdown.security_score, max: 15 },
+              ].map((pillar) => {
+                const pct = clampPercent((pillar.score / pillar.max) * 100);
+                return (
+                  <div
+                    key={pillar.label}
+                    className="rounded-md border border-border bg-surface p-2.5"
+                  >
+                    <div className="flex items-baseline justify-between gap-1 font-mono text-[10px]">
+                      <span className="uppercase tracking-wider text-ink-muted">
+                        {pillar.label}
+                      </span>
+                      <span className="font-semibold text-ink tabular-nums">
+                        {pillar.score}/{pillar.max}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-sm bg-bg">
+                      <div
+                        className={`h-full ${pct >= 80 ? "bg-ok" : pct >= 55 ? "bg-warn" : "bg-err"}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {snapshot.health_breakdown.top_fixes &&
+            snapshot.health_breakdown.top_fixes.length > 0 ? (
+              <div className="mt-3 rounded-md border border-border bg-surface p-3">
+                <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-warn">
+                  Top Prioritized Fixes
+                </p>
+                <ul className="space-y-1 text-xs text-ink-secondary">
+                  {snapshot.health_breakdown.top_fixes.map((fix, i) => (
+                    <li key={i} className="font-mono text-[11px]">
+                      • {fix}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </Pane>
 
       {/* System Metadata + Resource Bars */}
@@ -223,14 +292,45 @@ export function SnapshotView({ snapshot, className = "" }: SnapshotViewProps) {
             meta={
               <>
                 <MonoBadge tone={system.is_wsl ? "info" : "default"}>
-                  {system.is_wsl ? `WSL${system.wsl_version || "2"}` : "NATIVE"}
+                  {system.is_wsl
+                    ? `WSL${system.wsl_version || "2"}`
+                    : (system.platform || "NATIVE").toUpperCase()}
                 </MonoBadge>
-                <MonoBadge tone={system.systemd_enabled ? "ok" : "warn"}>
-                  {system.systemd_enabled ? "SYSTEMD ON" : "SYSTEMD OFF"}
-                </MonoBadge>
-                <MonoBadge tone={system.mnt_c_mounted ? "default" : "muted"}>
-                  {system.mnt_c_mounted ? "/MNT/C" : "NO /MNT/C"}
-                </MonoBadge>
+                {system.distro_family &&
+                system.distro_family !== "other" &&
+                system.distro_family.toLowerCase() !==
+                  (system.platform || "").toLowerCase() ? (
+                  <MonoBadge tone="muted">
+                    {system.distro_family.toUpperCase()}
+                  </MonoBadge>
+                ) : null}
+                {system.package_manager ? (
+                  <MonoBadge tone="accent">
+                    {system.package_manager.toUpperCase()}
+                  </MonoBadge>
+                ) : null}
+                {system.init_system ? (
+                  <MonoBadge tone="default">
+                    {system.init_system.toUpperCase()}
+                  </MonoBadge>
+                ) : (
+                  <MonoBadge tone={system.systemd_enabled ? "ok" : "warn"}>
+                    {system.systemd_enabled ? "SYSTEMD ON" : "SYSTEMD OFF"}
+                  </MonoBadge>
+                )}
+                {system.is_container ? (
+                  <MonoBadge tone="info">CONTAINER</MonoBadge>
+                ) : null}
+                {system.ci_provider ? (
+                  <MonoBadge tone="warn">
+                    CI: {system.ci_provider.toUpperCase()}
+                  </MonoBadge>
+                ) : null}
+                {snapshot.docker?.available ? (
+                  <MonoBadge tone="info">
+                    {snapshot.docker.engine.toUpperCase()}
+                  </MonoBadge>
+                ) : null}
               </>
             }
           />
@@ -245,10 +345,16 @@ export function SnapshotView({ snapshot, className = "" }: SnapshotViewProps) {
             </div>
             <div>
               <dt className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-                WSL Distro
+                Environment
               </dt>
               <dd className="mt-0.5 font-mono text-xs text-ink">
-                {system.is_wsl ? system.wsl_distro || "unknown" : "native-linux"}
+                {system.is_wsl
+                  ? system.wsl_distro || "unknown"
+                  : system.platform === "windows"
+                    ? "native-windows"
+                    : system.platform === "darwin"
+                      ? "native-macos"
+                      : "native-linux"}
               </dd>
             </div>
             <div className="sm:col-span-2">
@@ -555,7 +661,7 @@ export function SnapshotView({ snapshot, className = "" }: SnapshotViewProps) {
         <Pane className="lg:col-span-5">
           <PaneHeader
             title="Listening Ports"
-            subtitle="Sockets parsed from /proc/net/{tcp,tcp6,udp}"
+            subtitle="Cross-platform listening sockets (procfs / lsof / netstat)"
             meta={
               <MonoBadge tone="info" className="tabular-nums">
                 {ports.length}
@@ -617,6 +723,222 @@ export function SnapshotView({ snapshot, className = "" }: SnapshotViewProps) {
           </div>
         </Pane>
       </div>
+
+      {/* PATH Audit & Docker/Compose Panels (v2 additive) */}
+      {snapshot.path_audit || snapshot.docker ? (
+        <div className="grid gap-4 lg:grid-cols-12">
+          {snapshot.path_audit ? (
+            <Pane className={snapshot.docker ? "lg:col-span-5" : "lg:col-span-12"}>
+              <PaneHeader
+                title="PATH Audit"
+                subtitle={snapshot.path_audit.summary}
+                meta={
+                  <MonoBadge tone={snapshot.path_audit.healthy ? "ok" : "warn"}>
+                    {snapshot.path_audit.healthy ? "CLEAN" : "ISSUES"}
+                  </MonoBadge>
+                }
+              />
+              <div className="space-y-3 p-4 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <StatPill
+                    label="Entries"
+                    value={snapshot.path_audit.total_entries}
+                  />
+                  <StatPill
+                    label="Unique Dirs"
+                    value={snapshot.path_audit.unique_dirs}
+                    tone="ok"
+                  />
+                </div>
+                {snapshot.path_audit.missing_dirs.length > 0 ? (
+                  <div className="rounded border border-border bg-bg p-2.5">
+                    <p className="mb-1 font-mono text-[10px] uppercase text-err">
+                      Missing Directories ({snapshot.path_audit.missing_dirs.length})
+                    </p>
+                    <ul className="space-y-0.5 font-mono text-[11px] text-ink-secondary">
+                      {snapshot.path_audit.missing_dirs.map((d) => (
+                        <li key={d} className="break-all">- {d}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {snapshot.path_audit.duplicate_dirs.length > 0 ? (
+                  <div className="rounded border border-border bg-bg p-2.5">
+                    <p className="mb-1 font-mono text-[10px] uppercase text-warn">
+                      Duplicate Entries ({snapshot.path_audit.duplicate_dirs.length})
+                    </p>
+                    <ul className="space-y-0.5 font-mono text-[11px] text-ink-secondary">
+                      {snapshot.path_audit.duplicate_dirs.map((d) => (
+                        <li key={d} className="break-all">~ {d}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {snapshot.path_audit.conflicts.length > 0 ? (
+                  <div className="rounded border border-border bg-bg p-2.5">
+                    <p className="mb-1 font-mono text-[10px] uppercase text-warn">
+                      Shadowed Conflicts ({snapshot.path_audit.conflicts.length})
+                    </p>
+                    <div className="space-y-2">
+                      {snapshot.path_audit.conflicts.map((c) => (
+                        <div key={c.tool} className="font-mono text-[11px]">
+                          <div className="font-semibold text-ink">{c.tool}</div>
+                          <div className="break-all text-ink-secondary">
+                            active: {c.active_path}
+                          </div>
+                          <div className="break-all text-warn">
+                            shadowed: {c.shadowed_paths.join(", ")}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </Pane>
+          ) : null}
+
+          {snapshot.docker ? (
+            <Pane className={snapshot.path_audit ? "lg:col-span-7" : "lg:col-span-12"}>
+              <PaneHeader
+                title="Docker & Compose"
+                subtitle={
+                  snapshot.docker.available
+                    ? `${snapshot.docker.engine} ${snapshot.docker.version || ""}`.trim()
+                    : "No container engine detected"
+                }
+                meta={
+                  snapshot.docker.available ? (
+                    <>
+                      <MonoBadge tone={snapshot.docker.daemon_running ? "ok" : "warn"}>
+                        {snapshot.docker.daemon_running ? "DAEMON UP" : "DAEMON DOWN"}
+                      </MonoBadge>
+                      {snapshot.docker.rootless ? (
+                        <MonoBadge tone="info">ROOTLESS</MonoBadge>
+                      ) : null}
+                    </>
+                  ) : (
+                    <MonoBadge tone="muted">UNAVAILABLE</MonoBadge>
+                  )
+                }
+              />
+              <div className="space-y-3 p-4 text-xs">
+                {snapshot.docker.available ? (
+                  <div className="grid grid-cols-3 gap-2">
+                    <StatPill
+                      label="Running"
+                      value={snapshot.docker.containers_running}
+                      tone="ok"
+                    />
+                    <StatPill
+                      label="Stopped"
+                      value={snapshot.docker.containers_stopped}
+                    />
+                    <StatPill
+                      label="Images"
+                      value={snapshot.docker.images_count}
+                      tone="info"
+                    />
+                  </div>
+                ) : null}
+                {snapshot.docker.compose_services &&
+                snapshot.docker.compose_services.length > 0 ? (
+                  <div className="overflow-x-auto rounded border border-border">
+                    <table className="w-full min-w-[440px] border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-border bg-bg font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                          <th className="px-3 py-2 font-medium">Service</th>
+                          <th className="px-3 py-2 font-medium">Status</th>
+                          <th className="px-3 py-2 font-medium">Ports</th>
+                          <th className="px-3 py-2 font-medium">Checks</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {snapshot.docker.compose_services.map((svc) => (
+                          <tr key={`${svc.file}-${svc.name}`}>
+                            <td className="px-3 py-2">
+                              <div className="font-mono font-semibold text-ink">{svc.name}</div>
+                              <div className="font-mono text-[10px] text-ink-muted">
+                                {svc.image || `build:${svc.build || "."}`}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">
+                              <MonoBadge tone={svc.status === "running" ? "ok" : "muted"}>
+                                {svc.status || "defined"}
+                              </MonoBadge>
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-ink-secondary">
+                              {svc.ports && svc.ports.length > 0
+                                ? svc.ports.map((p) => `${p.host_port}:${p.container_port}`).join(", ")
+                                : "—"}
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="flex flex-wrap gap-1">
+                                <MonoBadge tone={svc.has_healthcheck ? "ok" : "muted"}>
+                                  {svc.has_healthcheck ? "HC" : "NO HC"}
+                                </MonoBadge>
+                                {svc.port_conflicts && svc.port_conflicts.length > 0 ? (
+                                  <MonoBadge tone="err">
+                                    CONFLICT :{svc.port_conflicts.join(",")}
+                                  </MonoBadge>
+                                ) : null}
+                                {svc.missing_env_files && svc.missing_env_files.length > 0 ? (
+                                  <MonoBadge tone="warn">MISSING ENV</MonoBadge>
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="font-mono text-[11px] text-ink-muted">
+                    No Compose services captured in this snapshot.
+                  </p>
+                )}
+              </div>
+            </Pane>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Port Conflict Resolution Advisor */}
+      {snapshot.port_conflicts && snapshot.port_conflicts.length > 0 ? (
+        <Pane>
+          <PaneHeader
+            title="Port Conflict Advisor"
+            subtitle="OS-aware remediation commands and next free port suggestions"
+            meta={
+              <MonoBadge tone="warn" className="tabular-nums">
+                {snapshot.port_conflicts.length}
+              </MonoBadge>
+            }
+          />
+          <div className="divide-y divide-border">
+            {snapshot.port_conflicts.map((conflict) => (
+              <div key={`${conflict.port}-${conflict.protocol}`} className="p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <MonoBadge tone="warn">
+                      :{conflict.port}/{conflict.protocol}
+                    </MonoBadge>
+                    <span className="font-medium text-ink">{conflict.reason}</span>
+                  </div>
+                  <MonoBadge tone="ok" className="tabular-nums">
+                    Next Free: {conflict.next_free_port}
+                  </MonoBadge>
+                </div>
+                <ul className="mt-2 space-y-1 rounded border border-border bg-bg p-2.5 font-mono text-[11px] text-ink-secondary">
+                  {conflict.suggestions.map((sug, i) => (
+                    <li key={i} className="break-all">→ {sug}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </Pane>
+      ) : null}
     </div>
   );
 }

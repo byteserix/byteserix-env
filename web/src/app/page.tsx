@@ -46,7 +46,7 @@ export default function HomePage() {
       <section className="bg-bench-grid border-b border-border">
         <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16">
           <div className="grid items-start gap-8 lg:grid-cols-12">
-            <div className="space-y-6 lg:col-span-8">
+            <div className="min-w-0 space-y-6 lg:col-span-8">
               <div className="flex flex-wrap items-center gap-2">
                 <MonoBadge tone="accent">serixenv/v1</MonoBadge>
                 <MonoBadge tone="default">Go 1.27 · Stdlib Only</MonoBadge>
@@ -66,7 +66,7 @@ export default function HomePage() {
               </div>
 
               {/* Copyable One-Liner Install Box */}
-              <div className="max-w-2xl rounded-md border border-border-strong bg-surface">
+              <div className="min-w-0 max-w-2xl overflow-hidden rounded-md border border-border-strong bg-surface">
                 <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-subtle/60 px-3 py-1.5">
                   <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                     <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -117,7 +117,7 @@ export default function HomePage() {
             </div>
 
             {/* Compact System Spec Readout */}
-            <Pane className="lg:col-span-4">
+            <Pane className="min-w-0 lg:col-span-4">
               <div className="flex items-center justify-between border-b border-border bg-surface-subtle/60 px-4 py-2.5">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
                   Target Profile

@@ -1,4 +1,11 @@
-import type { SerixSnapshot, SnapshotDiff, ToolDriftItem, ToolInfo } from "./types";
+import type {
+  EnvDiffItem,
+  EnvDiffReport,
+  SerixSnapshot,
+  SnapshotDiff,
+  ToolDriftItem,
+  ToolInfo,
+} from "./types";
 
 function roundTo(value: number, decimals: number): number {
   const factor = Math.pow(10, decimals);
@@ -213,6 +220,179 @@ export function renderSnapshotMarkdown(snap: SerixSnapshot): string {
     }
   }
 
+  if (snap.path_audit) {
+    const pa = snap.path_audit;
+    lines.push("", "## PATH Audit", "");
+    lines.push(`- **Summary:** ${escapeCell(pa.summary)}`);
+    lines.push(`- **Entries:** ${pa.total_entries} total / ${pa.unique_dirs} unique`);
+    if (pa.missing_dirs.length > 0) {
+      lines.push(`- **Missing:** ${pa.missing_dirs.map((d) => `\`${escapeCell(d)}\``).join(", ")}`);
+    }
+    if (pa.duplicate_dirs.length > 0) {
+      lines.push(`- **Duplicates:** ${pa.duplicate_dirs.map((d) => `\`${escapeCell(d)}\``).join(", ")}`);
+    }
+  }
+
+  if (snap.docker) {
+    const dk = snap.docker;
+    lines.push("", "## Docker & Compose", "");
+    if (!dk.available) {
+      lines.push("No container engine detected.");
+    } else {
+      lines.push(`- **Engine:** \`${escapeCell(dk.engine)} ${escapeCell(dk.version ?? "")}\` (running: \`${dk.daemon_running}\`)`);
+      lines.push(`- **Containers:** ${dk.containers_running} running / ${dk.containers_stopped} stopped · **Images:** ${dk.images_count}`);
+      if (dk.compose_services && dk.compose_services.length > 0) {
+        lines.push("", "| Service | Status | Image / Build | Healthcheck |");
+        lines.push("| --- | --- | --- | --- |");
+        for (const svc of dk.compose_services) {
+          lines.push(`| \`${escapeCell(svc.name)}\` | \`${escapeCell(svc.status ?? "defined")}\` | \`${escapeCell(svc.image || `build:${svc.build ?? "."}`)}\` | \`${svc.has_healthcheck}\` |`);
+        }
+      }
+    }
+  }
+
+  if (snap.health_breakdown) {
+    const hb = snap.health_breakdown;
+    lines.push("", "## Health Breakdown", "");
+    lines.push("| Pillar | Score | Max |");
+    lines.push("| --- | ---: | ---: |");
+    lines.push(`| System | ${hb.system_score} | 25 |`);
+    lines.push(`| Toolchain | ${hb.toolchain_score} | 30 |`);
+    lines.push(`| PATH Hygiene | ${hb.path_score} | 15 |`);
+    lines.push(`| Containers | ${hb.container_score} | 15 |`);
+    lines.push(`| Security | ${hb.security_score} | 15 |`);
+    lines.push(`| **Total (${hb.grade})** | **${hb.total}** | **100** |`);
+  }
+
+  if (snap.port_conflicts && snap.port_conflicts.length > 0) {
+    lines.push("", "## Port Conflicts & Suggestions", "");
+    for (const c of snap.port_conflicts) {
+      lines.push(`- **:${c.port}/${c.protocol}** — ${escapeCell(c.reason)} (next free: \`${c.next_free_port}\`)`);
+      for (const s of c.suggestions) {
+        lines.push(`  - ${escapeCell(s)}`);
+      }
+    }
+  }
+
   lines.push("");
   return lines.join("\n");
+}
+
+export function renderDiffMarkdown(
+  diff: SnapshotDiff,
+  beforeLabel = "Before",
+  afterLabel = "After"
+): string {
+  const lines: string[] = [
+    `## Snapshot Drift Report: ${beforeLabel} → ${afterLabel}`,
+    "",
+    `> **Health:** ${diff.before_health} → ${diff.after_health} (**${diff.health_delta >= 0 ? "+" : ""}${diff.health_delta}**) · **Tools Installed:** ${diff.installed_delta >= 0 ? "+" : ""}${diff.installed_delta} · **RAM Used:** ${diff.memory_delta_mb >= 0 ? "+" : ""}${diff.memory_delta_mb} MB · **Disk Used:** ${diff.disk_delta_gb >= 0 ? "+" : ""}${diff.disk_delta_gb} GB`,
+    "",
+  ];
+  if (diff.tool_drift.length === 0) {
+    lines.push(`No tool drift detected (${diff.unchanged_tools} unchanged).`, "");
+    return lines.join("\n");
+  }
+  lines.push("| Tool | Category | Change | Before | After |");
+  lines.push("| --- | --- | --- | --- | --- |");
+  for (const item of diff.tool_drift) {
+    const before = item.before_version ? `\`${item.before_version}\` (${item.before_source})` : "—";
+    const after = item.after_version ? `\`${item.after_version}\` (${item.after_source})` : "—";
+    lines.push(`| \`${escapeCell(item.name)}\` | ${escapeCell(item.category)} | \`${item.kind}\` | ${before} | ${after} |`);
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+const WEAK_ENV_DEFAULTS = new Set([
+  "changeme",
+  "change-me",
+  "todo",
+  "secret",
+  "password",
+  "password123",
+  "your-key",
+  "xxx",
+]);
+
+function isSecretKeyName(key: string): boolean {
+  const upper = key.toUpperCase();
+  return ["SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "PRIVATE_KEY", "DATABASE_URL", "AUTH"].some(
+    (tok) => upper.includes(tok)
+  );
+}
+
+function redactEnvValue(val: string): string {
+  if (!val) return "";
+  return `<redacted:${val.length}ch>`;
+}
+
+export function parseDotEnv(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const lineRaw of raw.split(/\r?\n/)) {
+    let line = lineRaw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("export ") || line.startsWith("export\t")) {
+      line = line.slice("export".length).trim();
+    }
+    const idx = line.indexOf("=");
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    let val = line.slice(idx + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+      (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (key) out[key] = val;
+  }
+  return out;
+}
+
+export function diffDotEnvRedacted(beforeRaw: string, afterRaw: string): EnvDiffReport {
+  const mapA = parseDotEnv(beforeRaw);
+  const mapB = parseDotEnv(afterRaw);
+  const keys = Array.from(new Set([...Object.keys(mapA), ...Object.keys(mapB)])).sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const items: EnvDiffItem[] = [];
+  const empty_keys: string[] = [];
+  const weak_defaults: string[] = [];
+  const secret_keys: string[] = [];
+  let added = 0;
+  let removed = 0;
+  let changed = 0;
+  let unchanged = 0;
+
+  for (const k of keys) {
+    const hasA = Object.prototype.hasOwnProperty.call(mapA, k);
+    const hasB = Object.prototype.hasOwnProperty.call(mapB, k);
+    const valA = hasA ? mapA[k] : "";
+    const valB = hasB ? mapB[k] : "";
+
+    if (isSecretKeyName(k)) secret_keys.push(k);
+    if (hasB && valB.trim() === "") empty_keys.push(k);
+    else if (hasB && WEAK_ENV_DEFAULTS.has(valB.trim().toLowerCase())) weak_defaults.push(k);
+
+    if (!hasA && hasB) {
+      added += 1;
+      items.push({ key: k, kind: "added", before: "", after: redactEnvValue(valB) });
+    } else if (hasA && !hasB) {
+      removed += 1;
+      items.push({ key: k, kind: "removed", before: redactEnvValue(valA), after: "" });
+    } else if (valA !== valB) {
+      changed += 1;
+      items.push({
+        key: k,
+        kind: "changed",
+        before: redactEnvValue(valA),
+        after: redactEnvValue(valB),
+      });
+    } else {
+      unchanged += 1;
+    }
+  }
+
+  return { items, added, removed, changed, unchanged, empty_keys, weak_defaults, secret_keys };
 }

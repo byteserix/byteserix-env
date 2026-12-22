@@ -1,5 +1,14 @@
 export type CheckStatus = "pass" | "warn" | "fail";
-export type ToolSource = "mise" | "cargo" | "system" | "local" | "missing";
+export type ToolSource =
+  | "mise"
+  | "cargo"
+  | "homebrew"
+  | "scoop"
+  | "winget"
+  | "choco"
+  | "system"
+  | "local"
+  | "missing";
 
 export interface MemoryInfo {
   total_mb: number;
@@ -33,6 +42,12 @@ export interface SystemInfo {
   shell: string;
   memory: MemoryInfo;
   disk: DiskInfo;
+  platform?: string;
+  distro_family?: string;
+  package_manager?: string;
+  init_system?: string;
+  is_container?: boolean;
+  ci_provider?: string;
 }
 
 export interface ToolInfo {
@@ -65,6 +80,87 @@ export interface PortEntry {
   inode: string;
 }
 
+export interface PortOwnerRef {
+  pid: number;
+  process: string;
+  local_ip: string;
+}
+
+export interface PortConflict {
+  port: number;
+  protocol: string;
+  service_hint?: string;
+  reason: string;
+  processes: PortOwnerRef[];
+  suggestions: string[];
+  next_free_port: number;
+}
+
+export interface PathConflict {
+  tool: string;
+  active_path: string;
+  shadowed_paths: string[];
+  suggestion: string;
+}
+
+export interface PathAuditResult {
+  total_entries: number;
+  unique_dirs: number;
+  missing_dirs: string[];
+  duplicate_dirs: string[];
+  relative_entries: string[];
+  conflicts: PathConflict[];
+  healthy: boolean;
+  summary: string;
+}
+
+export interface ComposePortMapping {
+  host_port: number;
+  container_port: number;
+  protocol: string;
+  raw: string;
+}
+
+export interface ComposeServiceAudit {
+  file: string;
+  name: string;
+  image?: string;
+  build?: string;
+  ports?: ComposePortMapping[];
+  env_files?: string[];
+  missing_env_files?: string[];
+  has_healthcheck: boolean;
+  depends_on?: string[];
+  port_conflicts?: number[];
+  status?: string;
+}
+
+export interface DockerEnvInfo {
+  available: boolean;
+  engine: string;
+  daemon_running: boolean;
+  version?: string;
+  rootless?: boolean;
+  context?: string;
+  containers_running: number;
+  containers_stopped: number;
+  images_count: number;
+  compose_files?: string[];
+  compose_services?: ComposeServiceAudit[];
+  warnings?: string[];
+}
+
+export interface HealthBreakdown {
+  total: number;
+  grade: string;
+  system_score: number;
+  toolchain_score: number;
+  path_score: number;
+  container_score: number;
+  security_score: number;
+  top_fixes?: string[];
+}
+
 export interface SnapshotSummary {
   health_score: number;
   tools_total: number;
@@ -87,6 +183,10 @@ export interface SerixSnapshot {
   tools: ToolInfo[];
   checks: DoctorCheck[];
   ports: PortEntry[];
+  path_audit?: PathAuditResult;
+  docker?: DockerEnvInfo;
+  port_conflicts?: PortConflict[];
+  health_breakdown?: HealthBreakdown;
 }
 
 export interface ToolDriftItem {
@@ -110,4 +210,22 @@ export interface SnapshotDiff {
   kernel_changed: boolean;
   tool_drift: ToolDriftItem[];
   unchanged_tools: number;
+}
+
+export interface EnvDiffItem {
+  key: string;
+  kind: "added" | "removed" | "changed";
+  before: string;
+  after: string;
+}
+
+export interface EnvDiffReport {
+  items: EnvDiffItem[];
+  added: number;
+  removed: number;
+  changed: number;
+  unchanged: number;
+  empty_keys: string[];
+  weak_defaults: string[];
+  secret_keys: string[];
 }

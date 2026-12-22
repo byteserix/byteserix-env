@@ -124,7 +124,7 @@ export function Topbar() {
 
       <nav
         aria-label="Mobile navigation"
-        className="flex items-center gap-1 overflow-x-auto border-t border-border bg-bg px-4 py-1.5 md:hidden"
+        className="flex flex-wrap items-center gap-1 border-t border-border bg-bg px-3 py-1.5 md:hidden"
       >
         {NAV_LINKS.map((item) => {
           const active = isActive(item.href);
@@ -133,7 +133,7 @@ export function Topbar() {
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                 active
                   ? "bg-surface text-ink border border-border"
                   : "text-ink-secondary hover:text-ink"
@@ -143,14 +143,14 @@ export function Topbar() {
             </Link>
           );
         })}
-        <span className="mx-1 h-3 w-px shrink-0 bg-border sm:hidden" />
+        <span className="mx-0.5 h-3 w-px shrink-0 bg-border sm:hidden" />
         {EXTERNAL_LINKS.map((item) => (
           <a
             key={item.href}
             href={item.href}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 px-2 py-1 text-xs text-ink-secondary hover:text-ink sm:hidden"
+            className="inline-flex shrink-0 items-center px-1.5 py-1 text-[11px] text-ink-secondary hover:text-ink sm:hidden"
           >
             {item.label}
           </a>
