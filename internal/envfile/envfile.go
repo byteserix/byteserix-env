@@ -147,6 +147,150 @@ func AuditDir(dir string) (EnvAuditResult, error) {
 	return res, nil
 }
 
+// EnvDiffReport provides rich redacted environment diff diagnostics.
+type EnvDiffReport struct {
+	Items        []EnvDiffItem `json:"items"`
+	Added        int           `json:"added"`
+	Removed      int           `json:"removed"`
+	Changed      int           `json:"changed"`
+	Unchanged    int           `json:"unchanged"`
+	EmptyKeys    []string      `json:"empty_keys"`
+	WeakDefaults []string      `json:"weak_defaults"`
+	SecretKeys   []string      `json:"secret_keys"`
+}
+
+var weakDefaultValues = map[string]bool{
+	"changeme":    true,
+	"change-me":   true,
+	"todo":        true,
+	"secret":      true,
+	"password":    true,
+	"password123": true,
+	"your-key":    true,
+	"xxx":         true,
+}
+
+func isSecretKeyName(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, tok := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "PRIVATE_KEY", "DATABASE_URL", "AUTH"} {
+		if strings.Contains(upper, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// DiffEnvDetailed compares two env maps and classifies drift, empty values, weak placeholders, and sensitive key names (values always redacted).
+func DiffEnvDetailed(mapA, mapB map[string]string) EnvDiffReport {
+	keySet := make(map[string]struct{}, len(mapA)+len(mapB))
+	for k := range mapA {
+		keySet[k] = struct{}{}
+	}
+	for k := range mapB {
+		keySet[k] = struct{}{}
+	}
+	keys := make([]string, 0, len(keySet))
+	for k := range keySet {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	rep := EnvDiffReport{
+		Items:        make([]EnvDiffItem, 0),
+		EmptyKeys:    make([]string, 0),
+		WeakDefaults: make([]string, 0),
+		SecretKeys:   make([]string, 0),
+	}
+
+	for _, k := range keys {
+		valA, okA := mapA[k]
+		valB, okB := mapB[k]
+		if isSecretKeyName(k) {
+			rep.SecretKeys = append(rep.SecretKeys, k)
+		}
+		if okB && strings.TrimSpace(valB) == "" {
+			rep.EmptyKeys = append(rep.EmptyKeys, k)
+		} else if okB && weakDefaultValues[strings.ToLower(strings.TrimSpace(valB))] {
+			rep.WeakDefaults = append(rep.WeakDefaults, k)
+		}
+		switch {
+		case !okA && okB:
+			rep.Added++
+			rep.Items = append(rep.Items, EnvDiffItem{Key: k, Kind: "added", After: RedactValue(valB)})
+		case okA && !okB:
+			rep.Removed++
+			rep.Items = append(rep.Items, EnvDiffItem{Key: k, Kind: "removed", Before: RedactValue(valA)})
+		case valA != valB:
+			rep.Changed++
+			rep.Items = append(rep.Items, EnvDiffItem{Key: k, Kind: "changed", Before: RedactValue(valA), After: RedactValue(valB)})
+		default:
+			rep.Unchanged++
+		}
+	}
+	return rep
+}
+
+// AuditProcessEnv verifies live process/CI environment variables against an .env.example template without revealing values.
+func AuditProcessEnv(examplePath string, getenv func(string) (string, bool)) (EnvAuditResult, error) {
+	b, err := os.ReadFile(examplePath)
+	if err != nil {
+		return EnvAuditResult{}, fmt.Errorf("read %s: %w", examplePath, err)
+	}
+	ref := ParseEnv(string(b))
+	res := EnvAuditResult{
+		Dir:           filepath.Dir(examplePath),
+		ReferenceFile: filepath.Base(examplePath),
+		TargetFile:    "<process env>",
+		Missing:       make([]string, 0),
+		Extra:         make([]string, 0),
+		Empty:         make([]string, 0),
+	}
+	for k := range ref {
+		val, ok := getenv(k)
+		if !ok {
+			res.Missing = append(res.Missing, k)
+			continue
+		}
+		res.Matched++
+		if strings.TrimSpace(val) == "" {
+			res.Empty = append(res.Empty, k)
+		}
+	}
+	sort.Strings(res.Missing)
+	sort.Strings(res.Empty)
+	return res, nil
+}
+
+// FormatEnvDiffMarkdown renders a redacted Markdown diff report for two env files.
+func FormatEnvDiffMarkdown(pathA, pathB string, rep EnvDiffReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "## Environment Diff: `%s` → `%s`\n\n", pathA, pathB)
+	fmt.Fprintf(&b, "> **+%d added** · **-%d removed** · **~%d changed** · %d unchanged *(values always redacted)*\n\n",
+		rep.Added, rep.Removed, rep.Changed, rep.Unchanged)
+	if len(rep.Items) > 0 {
+		b.WriteString("| Key | Change | Before | After |\n| --- | --- | --- | --- |\n")
+		for _, it := range rep.Items {
+			before := it.Before
+			if before == "" {
+				before = "—"
+			}
+			after := it.After
+			if after == "" {
+				after = "—"
+			}
+			fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | `%s` |\n", it.Key, it.Kind, before, after)
+		}
+		b.WriteString("\n")
+	}
+	if len(rep.WeakDefaults) > 0 {
+		fmt.Fprintf(&b, "- **Weak defaults:** %s\n", strings.Join(rep.WeakDefaults, ", "))
+	}
+	if len(rep.EmptyKeys) > 0 {
+		fmt.Fprintf(&b, "- **Empty keys:** %s\n", strings.Join(rep.EmptyKeys, ", "))
+	}
+	return b.String()
+}
+
 // DiffEnvFiles compares two dotenv files and returns sorted, redacted diff items.
 func DiffEnvFiles(pathA, pathB string) ([]EnvDiffItem, error) {
 	rawA, err := os.ReadFile(pathA)

@@ -121,3 +121,45 @@ func TestDiffEnvFilesRedacted(t *testing.T) {
 		t.Fatalf("DiffEnvFiles mismatch:\ngot:  %#v\nwant: %#v", items, want)
 	}
 }
+
+func TestDiffEnvDetailedAndProcessAuditV2(t *testing.T) {
+	rep := DiffEnvDetailed(
+		map[string]string{"PORT": "3000", "JWT_SECRET": "old", "KEEP": "1"},
+		map[string]string{"PORT": "3001", "JWT_SECRET": "changeme", "API_TOKEN": "", "KEEP": "1"},
+	)
+	if rep.Added != 1 || rep.Changed != 2 || rep.Unchanged != 1 {
+		t.Fatalf("unexpected counts: %+v", rep)
+	}
+	if !reflect.DeepEqual(rep.EmptyKeys, []string{"API_TOKEN"}) {
+		t.Fatalf("unexpected empty keys: %+v", rep.EmptyKeys)
+	}
+	if !reflect.DeepEqual(rep.WeakDefaults, []string{"JWT_SECRET"}) {
+		t.Fatalf("unexpected weak defaults: %+v", rep.WeakDefaults)
+	}
+	md := FormatEnvDiffMarkdown(".env.example", ".env", rep)
+	if !strings.Contains(md, "values always redacted") || strings.Contains(md, "changeme") {
+		t.Fatalf("unexpected markdown output: %s", md)
+	}
+
+	dir := t.TempDir()
+	ex := filepath.Join(dir, ".env.example")
+	if err := os.WriteFile(ex, []byte("OK=1\nMISS=2\nEMPTY=3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	procRes, err := AuditProcessEnv(ex, func(k string) (string, bool) {
+		switch k {
+		case "OK":
+			return "val", true
+		case "EMPTY":
+			return "  ", true
+		default:
+			return "", false
+		}
+	})
+	if err != nil {
+		t.Fatalf("AuditProcessEnv failed: %v", err)
+	}
+	if !reflect.DeepEqual(procRes.Missing, []string{"MISS"}) || !reflect.DeepEqual(procRes.Empty, []string{"EMPTY"}) {
+		t.Fatalf("unexpected process audit: %+v", procRes)
+	}
+}
