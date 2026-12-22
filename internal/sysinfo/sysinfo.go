@@ -1,13 +1,15 @@
 package sysinfo
 
 import (
+	"context"
 	"math"
 	"os"
+	"os/exec"
 	"os/user"
-	"runtime"
+	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
+	"time"
 )
 
 // MemoryInfo represents host memory telemetry in MiB, matching serixenv/v1.
@@ -45,10 +47,22 @@ type SystemInfo struct {
 	Shell          string     `json:"shell"`
 	Memory         MemoryInfo `json:"memory"`
 	Disk           DiskInfo   `json:"disk"`
+	Platform       string     `json:"platform,omitempty"`
+	DistroFamily   string     `json:"distro_family,omitempty"`
+	PackageManager string     `json:"package_manager,omitempty"`
+	InitSystem     string     `json:"init_system,omitempty"`
+	IsContainer    bool       `json:"is_container,omitempty"`
+	CIProvider     string     `json:"ci_provider,omitempty"`
 }
 
 // ParseOSRelease parses /etc/os-release content into name, id, and version.
 func ParseOSRelease(raw string) (name, id, version string) {
+	name, id, _, version = ParseOSReleaseFull(raw)
+	return name, id, version
+}
+
+// ParseOSReleaseFull parses /etc/os-release content including ID_LIKE for distro family classification.
+func ParseOSReleaseFull(raw string) (name, id, idLike, version string) {
 	var prettyName, plainName, versionID, versionLong string
 
 	for _, line := range strings.Split(raw, "\n") {
@@ -69,7 +83,9 @@ func ParseOSRelease(raw string) (name, id, version string) {
 		case "NAME":
 			plainName = v
 		case "ID":
-			id = v
+			id = strings.ToLower(v)
+		case "ID_LIKE":
+			idLike = strings.ToLower(v)
 		case "VERSION_ID":
 			versionID = v
 		case "VERSION":
@@ -87,7 +103,37 @@ func ParseOSRelease(raw string) (name, id, version string) {
 	} else {
 		version = versionLong
 	}
-	return name, id, version
+	return name, id, idLike, version
+}
+
+// ClassifyDistroFamily normalizes Linux distribution IDs and ID_LIKE tokens into broad families.
+func ClassifyDistroFamily(id, idLike string) string {
+	combined := strings.ToLower(strings.TrimSpace(id + " " + idLike))
+	switch {
+	case strings.Contains(combined, "fedora") || strings.Contains(combined, "rhel") ||
+		strings.Contains(combined, "centos") || strings.Contains(combined, "rocky") ||
+		strings.Contains(combined, "almalinux"):
+		return "fedora"
+	case strings.Contains(combined, "debian") || strings.Contains(combined, "ubuntu") ||
+		strings.Contains(combined, "linuxmint") || strings.Contains(combined, "pop") ||
+		strings.Contains(combined, "kali"):
+		return "debian"
+	case strings.Contains(combined, "arch") || strings.Contains(combined, "manjaro") ||
+		strings.Contains(combined, "endeavouros"):
+		return "arch"
+	case strings.Contains(combined, "alpine"):
+		return "alpine"
+	case strings.Contains(combined, "suse") || strings.Contains(combined, "sles"):
+		return "suse"
+	case strings.Contains(combined, "nixos"):
+		return "nixos"
+	case strings.Contains(combined, "darwin") || strings.Contains(combined, "macos"):
+		return "macos"
+	case strings.Contains(combined, "windows"):
+		return "windows"
+	default:
+		return "other"
+	}
 }
 
 // DetectWSL detects WSL status, version ("1" or "2"), and distro name from
@@ -137,7 +183,6 @@ func ParseWSLConf(raw string) (systemdEnabled bool) {
 		if !ok {
 			continue
 		}
-		// Strip trailing inline comments.
 		if idx := strings.IndexAny(v, "#;"); idx >= 0 {
 			v = v[:idx]
 		}
@@ -209,100 +254,113 @@ func ParseMemInfo(raw string) MemoryInfo {
 	}
 }
 
-// CollectDiskInfo queries filesystem capacity via statfs for the given path.
-func CollectDiskInfo(path string) DiskInfo {
-	info := DiskInfo{Path: path}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return info
+var darwinPageSizeRe = regexp.MustCompile(`page size of (\d+) bytes`)
+
+// ParseDarwinVMStat computes macOS MemoryInfo from `vm_stat` output and hw.memsize bytes.
+func ParseDarwinVMStat(vmStatOut string, totalBytes uint64) MemoryInfo {
+	pageSize := uint64(4096)
+	if m := darwinPageSizeRe.FindStringSubmatch(vmStatOut); len(m) == 2 {
+		if parsed, err := strconv.ParseUint(m[1], 10, 64); err == nil && parsed > 0 {
+			pageSize = parsed
+		}
 	}
-	bsize := float64(st.Bsize)
-	const gib = 1024.0 * 1024.0 * 1024.0
-	total := float64(st.Blocks) * bsize / gib
-	avail := float64(st.Bavail) * bsize / gib
-	used := total - avail
-	if used < 0 {
-		used = 0
+
+	var freePages, inactivePages, speculativePages uint64
+	for _, line := range strings.Split(vmStatOut, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		numStr := strings.TrimRight(strings.TrimSpace(v), ".")
+		pages, err := strconv.ParseUint(numStr, 10, 64)
+		if err != nil {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "pages free":
+			freePages = pages
+		case "pages inactive":
+			inactivePages = pages
+		case "pages speculative":
+			speculativePages = pages
+		}
+	}
+
+	const mib = 1024 * 1024
+	totalMB := int(totalBytes / mib)
+	availBytes := (freePages + inactivePages + speculativePages) * pageSize
+	availMB := int(availBytes / mib)
+	if totalMB > 0 && availMB > totalMB {
+		availMB = totalMB
+	}
+	usedMB := totalMB - availMB
+	if usedMB < 0 {
+		usedMB = 0
 	}
 	usedPct := 0
-	if total > 0 {
-		usedPct = clampPercent(int(math.Round(used / total * 100)))
+	if totalMB > 0 {
+		usedPct = clampPercent(int(math.Round(float64(usedMB) / float64(totalMB) * 100)))
 	}
-	info.TotalGB = round1(total)
-	info.AvailableGB = round1(avail)
-	info.UsedGB = round1(used)
-	info.UsedPercent = usedPct
-	return info
+	return MemoryInfo{
+		TotalMB:     totalMB,
+		AvailableMB: availMB,
+		UsedMB:      usedMB,
+		UsedPercent: usedPct,
+	}
 }
 
-// CollectSystemInfo gathers host, OS, WSL2, memory, and root disk telemetry.
-// When redact is true, Hostname is set to "wsl-host", User to "user", and any
-// occurrence of the real username in Shell is replaced with "user".
-func CollectSystemInfo(redact bool) SystemInfo {
-	osReleaseRaw := readFileTrim("/etc/os-release")
-	osName, osID, osVersion := ParseOSRelease(osReleaseRaw)
+var windowsVerRe = regexp.MustCompile(`(?i)version\s+(\d+\.\d+(?:\.\d+)*)`)
 
-	procVersion := readFileTrim("/proc/version")
-	kernel := readFileTrim("/proc/sys/kernel/osrelease")
-
-	env := map[string]string{
-		"WSL_DISTRO_NAME": os.Getenv("WSL_DISTRO_NAME"),
-		"WSL_INTEROP":     os.Getenv("WSL_INTEROP"),
+// ParseWindowsVer parses `cmd /c ver` output like "Microsoft Windows [Version 10.0.22631.4602]".
+func ParseWindowsVer(raw string) (name, version string) {
+	line := strings.TrimSpace(raw)
+	if line == "" {
+		return "", ""
 	}
-	isWSL, wslVersion, wslDistro := DetectWSL(procVersion, env)
-
-	systemdEnabled := false
-	if raw, err := os.ReadFile("/etc/wsl.conf"); err == nil {
-		systemdEnabled = ParseWSLConf(string(raw))
-	} else if st, err := os.Stat("/run/systemd/system"); err == nil && st.IsDir() {
-		systemdEnabled = true
-	}
-
-	mntCMounted := false
-	if st, err := os.Stat("/mnt/c"); err == nil && st.IsDir() {
-		mntCMounted = true
-	}
-
-	hostname, _ := os.Hostname()
-	username := detectUsername()
-	shell := os.Getenv("SHELL")
-
-	if redact {
-		if username != "" && username != "user" {
-			shell = strings.ReplaceAll(shell, username, "user")
+	name = "Microsoft Windows"
+	if m := windowsVerRe.FindStringSubmatch(line); len(m) == 2 {
+		version = m[1]
+		if strings.HasPrefix(version, "10.0.22") || strings.HasPrefix(version, "10.0.26") {
+			name = "Microsoft Windows 11"
+		} else if strings.HasPrefix(version, "10.0.") {
+			name = "Microsoft Windows 10"
 		}
-		hostname = "wsl-host"
-		username = "user"
 	}
+	return name, version
+}
 
-	mem := ParseMemInfo(readFileTrim("/proc/meminfo"))
-	disk := CollectDiskInfo("/")
-
-	return SystemInfo{
-		OSName:         osName,
-		OSID:           osID,
-		OSVersion:      osVersion,
-		Kernel:         kernel,
-		Arch:           runtime.GOARCH,
-		Hostname:       hostname,
-		User:           username,
-		CPUCount:       runtime.NumCPU(),
-		IsWSL:          isWSL,
-		WSLVersion:     wslVersion,
-		WSLDistro:      wslDistro,
-		SystemdEnabled: systemdEnabled,
-		MntCMounted:    mntCMounted,
-		Shell:          shell,
-		Memory:         mem,
-		Disk:           disk,
+// DetectCIProvider identifies the active CI runner from environment variables.
+func DetectCIProvider(getenv func(string) string) string {
+	if getenv == nil {
+		return ""
+	}
+	switch {
+	case getenv("GITHUB_ACTIONS") == "true":
+		return "github-actions"
+	case getenv("GITLAB_CI") == "true":
+		return "gitlab-ci"
+	case getenv("CIRCLECI") == "true":
+		return "circleci"
+	case getenv("JENKINS_URL") != "":
+		return "jenkins"
+	case strings.EqualFold(getenv("CI"), "true") || getenv("CI") == "1":
+		return "generic-ci"
+	default:
+		return ""
 	}
 }
 
 func detectUsername() string {
 	if u, err := user.Current(); err == nil && u.Username != "" {
+		if idx := strings.LastIndex(u.Username, `\`); idx >= 0 {
+			return u.Username[idx+1:]
+		}
 		return u.Username
 	}
-	return os.Getenv("USER")
+	if v := os.Getenv("USER"); v != "" {
+		return v
+	}
+	return os.Getenv("USERNAME")
 }
 
 func readFileTrim(path string) string {
@@ -311,6 +369,16 @@ func readFileTrim(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+func runTrim(name string, args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func unquoteSimple(s string) string {
@@ -330,6 +398,10 @@ func clampPercent(p int) int {
 		return 100
 	}
 	return p
+}
+
+func round0(v float64) float64 {
+	return math.Round(v)
 }
 
 func round1(v float64) float64 {

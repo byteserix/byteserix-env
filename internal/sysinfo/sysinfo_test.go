@@ -164,3 +164,39 @@ func TestCollectSystemInfoRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformParsersV2(t *testing.T) {
+	if got := ClassifyDistroFamily("ubuntu", "debian"); got != "debian" {
+		t.Fatalf("expected debian, got %q", got)
+	}
+	if got := ClassifyDistroFamily("fedora", ""); got != "fedora" {
+		t.Fatalf("expected fedora, got %q", got)
+	}
+	if got := ClassifyDistroFamily("manjaro", "arch"); got != "arch" {
+		t.Fatalf("expected arch, got %q", got)
+	}
+	if got := ClassifyDistroFamily("alpine", ""); got != "alpine" {
+		t.Fatalf("expected alpine, got %q", got)
+	}
+
+	vmOut := "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 10000.\nPages inactive: 20000.\nPages speculative: 2768.\n"
+	mem := ParseDarwinVMStat(vmOut, 16*1024*1024*1024)
+	if mem.TotalMB != 16384 || mem.AvailableMB <= 0 || mem.UsedMB <= 0 {
+		t.Fatalf("unexpected Darwin memory info: %+v", mem)
+	}
+
+	winName, winVer := ParseWindowsVer("Microsoft Windows [Version 10.0.26100.2894]")
+	if winName != "Microsoft Windows 11" || winVer != "10.0.26100.2894" {
+		t.Fatalf("unexpected Windows ver: %q %q", winName, winVer)
+	}
+
+	ci := DetectCIProvider(func(k string) string {
+		if k == "GITHUB_ACTIONS" {
+			return "true"
+		}
+		return ""
+	})
+	if ci != "github-actions" {
+		t.Fatalf("expected github-actions, got %q", ci)
+	}
+}

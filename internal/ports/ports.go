@@ -1,11 +1,10 @@
 package ports
 
 import (
+	"encoding/csv"
 	"encoding/hex"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,9 +20,34 @@ type PortEntry struct {
 	Inode    string `json:"inode"`
 }
 
-type procOwner struct {
-	pid     int
-	process string
+// PortOwnerRef identifies one process bound to a conflicting or busy port.
+type PortOwnerRef struct {
+	PID     int    `json:"pid"`
+	Process string `json:"process"`
+	LocalIP string `json:"local_ip"`
+}
+
+// PortConflict reports a port collision or occupied common dev port with OS-aware resolution steps.
+type PortConflict struct {
+	Port         int            `json:"port"`
+	Protocol     string         `json:"protocol"`
+	ServiceHint  string         `json:"service_hint,omitempty"`
+	Reason       string         `json:"reason"`
+	Processes    []PortOwnerRef `json:"processes"`
+	Suggestions  []string       `json:"suggestions"`
+	NextFreePort int            `json:"next_free_port"`
+}
+
+var commonDevPorts = map[int]string{
+	3000:  "Next.js / Node dev",
+	3001:  "Secondary web dev",
+	4173:  "Vite preview",
+	5173:  "Vite dev server",
+	5432:  "PostgreSQL",
+	6379:  "Redis",
+	8000:  "Python / API dev",
+	8080:  "HTTP / Go API",
+	27017: "MongoDB",
 }
 
 // ParseProcNetTable parses a Linux /proc/net/{tcp,tcp6,udp} table and returns
@@ -65,69 +89,265 @@ func ParseProcNetTable(raw string, protocol string) []PortEntry {
 	return entries
 }
 
-// ScanListeningPorts reads /proc/net/{tcp,tcp6,udp}, resolves socket owners via
-// /proc/<pid>/fd and /proc/<pid>/comm, deduplicates, sorts by port then protocol,
-// and applies an optional case-insensitive substring/port filter.
-func ScanListeningPorts(filter string) ([]PortEntry, error) {
-	sources := []struct {
-		path     string
-		protocol string
-	}{
-		{"/proc/net/tcp", "tcp"},
-		{"/proc/net/tcp6", "tcp6"},
-		{"/proc/net/udp", "udp"},
+// ParseWindowsTasklistCSV parses `tasklist /FO CSV /NH` output into a PID->image name map.
+func ParseWindowsTasklistCSV(raw string) map[int]string {
+	out := make(map[int]string)
+	r := csv.NewReader(strings.NewReader(raw))
+	r.FieldsPerRecord = -1
+	rows, err := r.ReadAll()
+	if err != nil {
+		return out
 	}
-
-	var rawEntries []PortEntry
-	readOK := 0
-	var lastErr error
-	for _, src := range sources {
-		b, err := os.ReadFile(src.path)
-		if err != nil {
-			lastErr = err
+	for _, row := range rows {
+		if len(row) < 2 {
 			continue
 		}
-		readOK++
-		rawEntries = append(rawEntries, ParseProcNetTable(string(b), src.protocol)...)
-	}
-	if readOK == 0 && lastErr != nil {
-		return []PortEntry{}, lastErr
-	}
-
-	owners := buildInodeOwnerMap("/proc")
-	needle := strings.ToLower(strings.TrimSpace(filter))
-
-	seen := make(map[string]struct{}, len(rawEntries))
-	result := make([]PortEntry, 0, len(rawEntries))
-	for _, e := range rawEntries {
-		if e.Inode != "" && e.Inode != "0" {
-			if owner, ok := owners[e.Inode]; ok {
-				e.PID = owner.pid
-				e.Process = owner.process
-			}
+		pid, err := strconv.Atoi(strings.TrimSpace(row[1]))
+		if err != nil || pid <= 0 {
+			continue
 		}
-		key := fmt.Sprintf("%s|%s|%d", e.Protocol, e.LocalIP, e.Port)
+		out[pid] = strings.TrimSpace(row[0])
+	}
+	return out
+}
+
+// ParseWindowsNetstat parses `netstat -ano` output into listening PortEntry records.
+func ParseWindowsNetstat(raw string, pidNames map[int]string) []PortEntry {
+	entries := make([]PortEntry, 0)
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(raw, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 4 {
+			continue
+		}
+		proto := strings.ToLower(fields[0])
+		if proto != "tcp" && proto != "udp" {
+			continue
+		}
+		localAddr := fields[1]
+		var pidStr string
+		if proto == "tcp" {
+			if len(fields) < 5 || !strings.EqualFold(fields[3], "LISTENING") {
+				continue
+			}
+			pidStr = fields[4]
+		} else {
+			pidStr = fields[3]
+		}
+		ip, port, ok := splitHostPortFlexible(localAddr)
+		if !ok || port <= 0 {
+			continue
+		}
+		if strings.Contains(ip, ":") && proto == "tcp" {
+			proto = "tcp6"
+		}
+		pid, _ := strconv.Atoi(pidStr)
+		procName := ""
+		if pidNames != nil {
+			procName = pidNames[pid]
+		}
+		key := fmt.Sprintf("%s|%s|%d", proto, ip, port)
 		if _, dup := seen[key]; dup {
 			continue
 		}
 		seen[key] = struct{}{}
+		entries = append(entries, PortEntry{
+			Protocol: proto,
+			LocalIP:  ip,
+			Port:     port,
+			PID:      pid,
+			Process:  procName,
+		})
+	}
+	return entries
+}
 
-		if needle != "" && !matchesFilter(e, needle) {
+// ParseLsofPorts parses `lsof -nP -iTCP -sTCP:LISTEN` and `lsof -nP -iUDP` output on macOS.
+func ParseLsofPorts(raw string) []PortEntry {
+	entries := make([]PortEntry, 0)
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "COMMAND") {
 			continue
 		}
-		result = append(result, e)
+		fields := strings.Fields(line)
+		if len(fields) < 9 {
+			continue
+		}
+		procName := fields[0]
+		pid, _ := strconv.Atoi(fields[1])
+		ipType := strings.ToLower(fields[4])
+		proto := strings.ToLower(fields[7])
+		if proto == "tcp" && strings.Contains(ipType, "6") {
+			proto = "tcp6"
+		}
+		nameField := fields[8]
+		if idx := strings.Index(nameField, "->"); idx >= 0 {
+			nameField = nameField[:idx]
+		}
+		ip, port, ok := splitHostPortFlexible(nameField)
+		if !ok || port <= 0 {
+			continue
+		}
+		if ip == "*" {
+			if proto == "tcp6" {
+				ip = "::"
+			} else {
+				ip = "0.0.0.0"
+			}
+		}
+		key := fmt.Sprintf("%s|%s|%d", proto, ip, port)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		entries = append(entries, PortEntry{
+			Protocol: proto,
+			LocalIP:  ip,
+			Port:     port,
+			PID:      pid,
+			Process:  procName,
+		})
+	}
+	return entries
+}
+
+// SuggestNextFreePort returns the smallest TCP/UDP port >= start that is not present in entries.
+func SuggestNextFreePort(entries []PortEntry, start int) int {
+	if start < 1024 {
+		start = 3000
+	}
+	used := make(map[int]struct{}, len(entries))
+	for _, e := range entries {
+		used[e.Port] = struct{}{}
+	}
+	for p := start; p <= 65535; p++ {
+		if _, busy := used[p]; !busy {
+			return p
+		}
+	}
+	return start
+}
+
+// AnalyzePortConflicts inspects listening sockets for duplicate/multi-process bindings and
+// occupied common dev ports (or caller-provided targetPorts), producing OS-specific resolution steps.
+func AnalyzePortConflicts(entries []PortEntry, targetPorts []int, platform string) []PortConflict {
+	byPort := make(map[int][]PortEntry)
+	for _, e := range entries {
+		byPort[e.Port] = append(byPort[e.Port], e)
+	}
+	targetSet := make(map[int]struct{}, len(targetPorts))
+	for _, p := range targetPorts {
+		if p > 0 {
+			targetSet[p] = struct{}{}
+		}
 	}
 
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].Port != result[j].Port {
-			return result[i].Port < result[j].Port
+	conflicts := make([]PortConflict, 0)
+	for port, group := range byPort {
+		_, isTarget := targetSet[port]
+		svcHint := commonDevPorts[port]
+
+		pidSet := make(map[int]struct{})
+		refs := make([]PortOwnerRef, 0, len(group))
+		for _, g := range group {
+			if g.PID > 0 {
+				pidSet[g.PID] = struct{}{}
+			}
+			refs = append(refs, PortOwnerRef{
+				PID:     g.PID,
+				Process: g.Process,
+				LocalIP: g.LocalIP,
+			})
 		}
-		if result[i].Protocol != result[j].Protocol {
-			return result[i].Protocol < result[j].Protocol
+
+		multiProc := len(pidSet) > 1
+		if !multiProc && !isTarget && svcHint == "" {
+			continue
 		}
-		return result[i].LocalIP < result[j].LocalIP
+
+		reason := fmt.Sprintf("Port %d is currently in use", port)
+		if multiProc {
+			reason = fmt.Sprintf("Multiple processes (%d PIDs) bound to port %d", len(pidSet), port)
+		} else if isTarget {
+			reason = fmt.Sprintf("Requested port %d is already occupied", port)
+		} else if svcHint != "" {
+			reason = fmt.Sprintf("Common dev port %d (%s) is occupied", port, svcHint)
+		}
+
+		nextFree := SuggestNextFreePort(entries, port+1)
+		suggestions := buildPortSuggestions(refs, port, nextFree, platform)
+		conflicts = append(conflicts, PortConflict{
+			Port:         port,
+			Protocol:     group[0].Protocol,
+			ServiceHint:  svcHint,
+			Reason:       reason,
+			Processes:    refs,
+			Suggestions:  suggestions,
+			NextFreePort: nextFree,
+		})
+	}
+
+	sort.Slice(conflicts, func(i, j int) bool {
+		return conflicts[i].Port < conflicts[j].Port
 	})
-	return result, nil
+	return conflicts
+}
+
+func buildPortSuggestions(refs []PortOwnerRef, port, nextFree int, platform string) []string {
+	out := make([]string, 0, 3)
+	for _, ref := range refs {
+		if ref.PID <= 0 {
+			continue
+		}
+		if platform == "windows" {
+			out = append(out, fmt.Sprintf("Stop owning process: Stop-Process -Id %d -Force", ref.PID))
+		} else {
+			out = append(out, fmt.Sprintf("Stop owning process: kill -15 %d  # (%s)", ref.PID, nonEmpty(ref.Process, "process")))
+		}
+		break
+	}
+	out = append(out, fmt.Sprintf("Switch service to next free port: PORT=%d", nextFree))
+	if port == 5432 || port == 6379 || port == 27017 {
+		out = append(out, "If running in Docker/Podman, remap host port or stop the conflicting container.")
+	}
+	return out
+}
+
+func splitHostPortFlexible(addr string) (string, int, bool) {
+	if addr == "" {
+		return "", 0, false
+	}
+	if strings.HasPrefix(addr, "[") {
+		end := strings.Index(addr, "]:")
+		if end == -1 {
+			return "", 0, false
+		}
+		ip := addr[1:end]
+		port, err := strconv.Atoi(addr[end+2:])
+		if err != nil {
+			return "", 0, false
+		}
+		return ip, port, true
+	}
+	idx := strings.LastIndex(addr, ":")
+	if idx == -1 {
+		return "", 0, false
+	}
+	ip := addr[:idx]
+	port, err := strconv.Atoi(addr[idx+1:])
+	if err != nil {
+		return "", 0, false
+	}
+	return ip, port, true
+}
+
+func nonEmpty(val, fallback string) string {
+	if strings.TrimSpace(val) == "" {
+		return fallback
+	}
+	return val
 }
 
 func matchesFilter(e PortEntry, needle string) bool {
@@ -166,10 +386,8 @@ func decodeProcHexIP(ipHex string) (string, bool) {
 	}
 	switch len(b) {
 	case 4:
-		// /proc/net stores IPv4 addresses as little-endian 32-bit hex.
 		return net.IPv4(b[3], b[2], b[1], b[0]).String(), true
 	case 16:
-		// /proc/net stores IPv6 addresses as four little-endian 32-bit words.
 		out := make(net.IP, 16)
 		for i := 0; i < 16; i += 4 {
 			out[i] = b[i+3]
@@ -181,49 +399,4 @@ func decodeProcHexIP(ipHex string) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-func buildInodeOwnerMap(procRoot string) map[string]procOwner {
-	owners := make(map[string]procOwner)
-	procEntries, err := os.ReadDir(procRoot)
-	if err != nil {
-		return owners
-	}
-
-	for _, entry := range procEntries {
-		if !entry.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
-		fdDir := filepath.Join(procRoot, entry.Name(), "fd")
-		fds, err := os.ReadDir(fdDir)
-		if err != nil {
-			continue
-		}
-		var procName string
-		for _, fd := range fds {
-			target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
-			if err != nil {
-				continue
-			}
-			if !strings.HasPrefix(target, "socket:[") || !strings.HasSuffix(target, "]") {
-				continue
-			}
-			inode := target[len("socket:[") : len(target)-1]
-			if _, exists := owners[inode]; exists {
-				continue
-			}
-			if procName == "" {
-				commBytes, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "comm"))
-				if err == nil {
-					procName = strings.TrimSpace(string(commBytes))
-				}
-			}
-			owners[inode] = procOwner{pid: pid, process: procName}
-		}
-	}
-	return owners
 }

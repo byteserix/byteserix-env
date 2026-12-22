@@ -87,3 +87,38 @@ func TestScanListeningPorts(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformParsersAndConflictsV2(t *testing.T) {
+	csvOut := "\"node.exe\",\"1234\",\"Console\",\"1\",\"50,000 K\"\n\"postgres.exe\",\"5678\",\"Services\",\"0\",\"12,000 K\"\n"
+	names := ParseWindowsTasklistCSV(csvOut)
+	if names[1234] != "node.exe" || names[5678] != "postgres.exe" {
+		t.Fatalf("unexpected tasklist map: %+v", names)
+	}
+
+	netstatOut := `
+  TCP    127.0.0.1:3000         0.0.0.0:0              LISTENING       1234
+  TCP    [::1]:5432             [::]:0                 LISTENING       5678
+  UDP    0.0.0.0:5353           *:*                                    999
+`
+	winEntries := ParseWindowsNetstat(netstatOut, names)
+	if len(winEntries) != 3 {
+		t.Fatalf("expected 3 windows entries, got %+v", winEntries)
+	}
+	if winEntries[0].Process != "node.exe" || winEntries[1].Protocol != "tcp6" {
+		t.Fatalf("unexpected windows entries: %+v", winEntries)
+	}
+
+	lsofOut := `COMMAND   PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+node     8821 alice  21u  IPv4 0x1234 0t0  TCP 127.0.0.1:5173 (LISTEN)
+redis    4102 alice  10u  IPv6 0x5678 0t0  TCP *:6379 (LISTEN)
+`
+	macEntries := ParseLsofPorts(lsofOut)
+	if len(macEntries) != 2 || macEntries[0].Port != 5173 || macEntries[1].LocalIP != "::" {
+		t.Fatalf("unexpected lsof entries: %+v", macEntries)
+	}
+
+	conflicts := AnalyzePortConflicts(winEntries, []int{3000}, "windows")
+	if len(conflicts) < 1 || conflicts[0].Port != 3000 || conflicts[0].NextFreePort != 3001 {
+		t.Fatalf("unexpected conflicts: %+v", conflicts)
+	}
+}
