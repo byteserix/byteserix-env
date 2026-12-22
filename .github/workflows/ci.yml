@@ -30,8 +30,16 @@ jobs:
       - name: Test (race)
         run: go test -v -race ./...
 
-      - name: Build binary
-        run: go build -ldflags "-s -w" -o bin/serixenv ./cmd/serixenv
+      - name: Build cross-platform binaries
+        run: |
+          mkdir -p bin
+          GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o bin/serixenv ./cmd/serixenv
+          GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w" -o bin/serixenv-darwin-arm64 ./cmd/serixenv
+          GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o bin/serixenv-windows-amd64.exe ./cmd/serixenv
+
+      - name: Dogfood serixenv CI mode
+        run: |
+          ./bin/serixenv ci --redact --min-health 40 --report-json /tmp/ci-snap.json --report-md /tmp/ci-snap.md
 
   web-ci:
     name: Web Typecheck, Lint, Test & Build

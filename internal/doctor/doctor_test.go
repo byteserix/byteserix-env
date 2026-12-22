@@ -136,8 +136,8 @@ func TestRunDoctorRedactedSchema(t *testing.T) {
 	if snap.Schema != "serixenv/v1" {
 		t.Fatalf("got schema %q, want serixenv/v1", snap.Schema)
 	}
-	if snap.Version != "1.0.0" {
-		t.Fatalf("got version %q, want 1.0.0", snap.Version)
+	if snap.Version != "2.0.0" {
+		t.Fatalf("got version %q, want 2.0.0", snap.Version)
 	}
 	if snap.GeneratedAt != "2026-12-21T12:00:00Z" {
 		t.Fatalf("unexpected generated_at: %q", snap.GeneratedAt)
@@ -158,5 +158,30 @@ func TestRunDoctorRedactedSchema(t *testing.T) {
 		if strings.Contains(string(raw), "/home/"+rawUser) {
 			t.Fatalf("redacted snapshot leaked /home/%s", rawUser)
 		}
+	}
+}
+
+func TestClassifyToolSourceAndBreakdownV2(t *testing.T) {
+	cases := map[string]string{
+		"/opt/homebrew/bin/go":                                       "homebrew",
+		`C:\Users\alice\scoop\shims\node.exe`:                        "scoop",
+		`C:\Users\alice\AppData\Local\Microsoft\WinGet\Links\rg.exe`: "winget",
+		`C:\ProgramData\chocolatey\bin\make.exe`:                     "choco",
+	}
+	for p, want := range cases {
+		if got := ClassifyToolSource(p); got != want {
+			t.Errorf("ClassifyToolSource(%q) = %q, want %q", p, got, want)
+		}
+	}
+
+	hb := ComputeHealthBreakdown(
+		[]ToolInfo{{Name: "git", Installed: true, Required: true}},
+		[]DoctorCheck{{ID: "os", Category: "system", Status: "pass"}},
+		nil,
+		nil,
+		nil,
+	)
+	if hb.Grade != "A" || hb.Total != 100 {
+		t.Fatalf("expected grade A / 100, got %+v", hb)
 	}
 }
